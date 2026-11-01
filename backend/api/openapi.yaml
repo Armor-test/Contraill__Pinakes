@@ -1,0 +1,370 @@
+openapi: 3.1.0
+info:
+  title: Pinakes API
+  version: 0.1.0
+  description: |
+    Self-hosted, multi-user, Google Drive-backed encrypted storage.
+    Operations marked `x-milestone` are the agreed contract for that milestone
+    and are not implemented yet. Every implemented route must appear here
+    (enforced by backend/internal/api/contract_test.go).
+servers:
+  - url: /
+security:
+  - session: []
+
+paths:
+  /api/v1/health:
+    get:
+      operationId: health
+      security: []
+      summary: Liveness and database reachability
+      responses:
+        "200":
+          description: Healthy
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Health" }
+        "503":
+          description: Database unreachable
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Health" }
+
+  /api/v1/setup:
+    post:
+      operationId: setupOwner
+      x-milestone: M1
+      security: []
+      summary: Create the first Owner with the one-time setup token (atomic, once)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [setupToken, username, password]
+              properties:
+                setupToken: { type: string }
+                username: { type: string }
+                password: { type: string, format: password }
+      responses:
+        "201": { $ref: "#/components/responses/Me" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+
+  /api/v1/auth/register:
+    post:
+      operationId: register
+      x-milestone: M1
+      security: []
+      summary: Self-registration; only when the Owner has opened registration
+      requestBody: { $ref: "#/components/requestBodies/Credentials" }
+      responses:
+        "201": { $ref: "#/components/responses/Me" }
+        "403": { $ref: "#/components/responses/Error" }
+
+  /api/v1/auth/login:
+    post:
+      operationId: login
+      x-milestone: M1
+      security: []
+      summary: Start a session (sets HttpOnly session cookie; rate limited)
+      requestBody: { $ref: "#/components/requestBodies/Credentials" }
+      responses:
+        "200": { $ref: "#/components/responses/Me" }
+        "401": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+
+  /api/v1/auth/logout:
+    post:
+      operationId: logout
+      summary: End the current session
+      x-milestone: M1
+      responses:
+        "204": { description: Session ended }
+
+  /api/v1/auth/me:
+    get:
+      operationId: me
+      summary: Current user
+      x-milestone: M1
+      responses:
+        "200": { $ref: "#/components/responses/Me" }
+        "401": { $ref: "#/components/responses/Error" }
+
+  /api/v1/admin/settings:
+    get:
+      operationId: getSettings
+      summary: Instance settings (Owner)
+      x-milestone: M1
+      responses:
+        "200":
+          description: Instance settings
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Settings" }
+    patch:
+      operationId: updateSettings
+      summary: Open/close registration (Owner)
+      x-milestone: M1
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/Settings" }
+      responses:
+        "200":
+          description: Updated settings
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Settings" }
+        "403": { $ref: "#/components/responses/Error" }
+
+  /api/v1/admin/users:
+    get:
+      operationId: listUsers
+      summary: List users (Owner)
+      x-milestone: M1
+      responses:
+        "200":
+          description: All users (Owner only)
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/User" }
+        "403": { $ref: "#/components/responses/Error" }
+
+  /api/v1/admin/users/{userId}:
+    patch:
+      operationId: updateUser
+      summary: Disable a user or change quota (Owner)
+      x-milestone: M1
+      parameters:
+        - { name: userId, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                disabled: { type: boolean }
+                quotaBytes: { type: integer, format: int64, minimum: 0 }
+      responses:
+        "200":
+          description: Updated user
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/User" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /api/v1/files:
+    get:
+      operationId: listFiles
+      summary: List entries in a folder
+      x-milestone: M2
+      parameters:
+        - { name: folderId, in: query, schema: { type: string } }
+      responses:
+        "200":
+          description: Entries in the folder owned by the caller
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/Entry" }
+
+  /api/v1/folders:
+    post:
+      operationId: createFolder
+      summary: Create a folder
+      x-milestone: M2
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: { type: string }
+                parentId: { type: string }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Entry" }
+
+  /api/v1/files/{fileId}:
+    delete:
+      operationId: deleteFile
+      summary: Delete a file or folder
+      x-milestone: M2
+      parameters:
+        - { name: fileId, in: path, required: true, schema: { type: string } }
+      responses:
+        "204": { description: Tombstoned; chunks are garbage collected later }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /api/v1/files/{fileId}/content:
+    get:
+      operationId: downloadFile
+      summary: Download file content
+      x-milestone: M2
+      parameters:
+        - { name: fileId, in: path, required: true, schema: { type: string } }
+        - { name: Range, in: header, schema: { type: string } }
+      responses:
+        "200": { description: Full plaintext stream, content: { application/octet-stream: {} } }
+        "206": { description: Partial content (M3), content: { application/octet-stream: {} } }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /api/v1/uploads:
+    post:
+      operationId: createUpload
+      x-milestone: M2
+      summary: Reserve quota and open an upload session
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, size]
+              properties:
+                name: { type: string }
+                size: { type: integer, format: int64, minimum: 0 }
+                folderId: { type: string }
+      responses:
+        "201":
+          description: Session created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Upload" }
+        "413": { $ref: "#/components/responses/Error" }
+
+  /api/v1/uploads/{uploadId}:
+    get:
+      operationId: getUpload
+      x-milestone: M2
+      summary: Session state, used by clients to resume
+      parameters:
+        - { name: uploadId, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: Session
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Upload" }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /api/v1/uploads/{uploadId}/chunks/{index}:
+    put:
+      operationId: putChunk
+      x-milestone: M2
+      summary: Upload one logical chunk (<= chunkSize bytes); idempotent per index
+      parameters:
+        - { name: uploadId, in: path, required: true, schema: { type: string } }
+        - { name: index, in: path, required: true, schema: { type: integer, minimum: 0 } }
+        - { name: X-Chunk-SHA256, in: header, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/octet-stream: {}
+      responses:
+        "204": { description: Chunk stored and verified }
+        "400": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+
+  /api/v1/uploads/{uploadId}/complete:
+    post:
+      operationId: completeUpload
+      x-milestone: M2
+      summary: Verify every chunk and commit the manifest (file becomes COMPLETE)
+      parameters:
+        - { name: uploadId, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: Committed
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Entry" }
+        "409": { $ref: "#/components/responses/Error" }
+
+components:
+  securitySchemes:
+    session:
+      type: apiKey
+      in: cookie
+      name: pinakes_session
+
+  requestBodies:
+    Credentials:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [username, password]
+            properties:
+              username: { type: string }
+              password: { type: string, format: password }
+
+  responses:
+    Error:
+      description: Error
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    Me:
+      description: Current user
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/User" }
+
+  schemas:
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error: { type: string, description: Stable machine-readable code }
+    Health:
+      type: object
+      required: [status, db]
+      properties:
+        status: { type: string, enum: [ok, degraded] }
+        db: { type: string, enum: [ok, down] }
+    Settings:
+      type: object
+      properties:
+        registrationOpen: { type: boolean }
+    User:
+      type: object
+      required: [id, username, role, disabled, quotaBytes, usedBytes]
+      properties:
+        id: { type: string }
+        username: { type: string }
+        role: { type: string, enum: [OWNER, USER] }
+        disabled: { type: boolean }
+        quotaBytes: { type: integer, format: int64, description: "Logical limit, not reserved physical space" }
+        usedBytes: { type: integer, format: int64 }
+    Entry:
+      type: object
+      required: [id, name, kind]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        kind: { type: string, enum: [file, folder] }
+        size: { type: integer, format: int64 }
+        createdAt: { type: string, format: date-time }
+    Upload:
+      type: object
+      required: [id, status, chunkSize, receivedChunks]
+      properties:
+        id: { type: string }
+        status: { type: string, enum: [OPEN, COMPLETE, ABORTED] }
+        chunkSize: { type: integer, description: Logical chunk size in bytes (64 MiB) }
+        receivedChunks: { type: array, items: { type: integer } }

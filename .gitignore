@@ -1,0 +1,14 @@
+# Private planning docs (kept local for now)
+docs/
+
+# Build output
+/backend/bin/
+/pinakes
+
+# Local env / secrets
+.env
+*.local
+
+.DS_Store
+.idea/
+.vscode/

@@ -1,0 +1,156 @@
+package drive
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"io"
+	"strconv"
+	"sync"
+)
+
+type Op string
+
+const (
+	OpUpload   Op = "upload"
+	OpDownload Op = "download"
+	OpDelete   Op = "delete"
+	OpQuota    Op = "quota"
+)
+
+// FakeDrive is an in-memory Provider with fault injection for tests.
+type FakeDrive struct {
+	mu      sync.Mutex
+	objects map[string][]byte
+	nextID  int
+	limit   int64
+	usage   int64 // bytes used outside Pinakes (simulates a shared Google account)
+
+	// Fault, when set, runs before every operation; a non-nil error aborts it.
+	// id is the object ID (empty for upload/quota), name is the upload name.
+	Fault func(op Op, id, name string) error
+	// FailUploadAfter, when > 0, makes the next upload fail after reading that
+	// many bytes, simulating a connection drop mid-transfer. It resets after firing.
+	FailUploadAfter int64
+}
+
+func NewFakeDrive(limit int64) *FakeDrive {
+	return &FakeDrive{objects: map[string][]byte{}, limit: limit}
+}
+
+var _ Provider = (*FakeDrive)(nil)
+
+func (f *FakeDrive) Upload(ctx context.Context, name string, r io.Reader, size int64) (string, error) {
+	if err := f.check(ctx, OpUpload, "", name); err != nil {
+		return "", err
+	}
+	f.mu.Lock()
+	failAfter := f.FailUploadAfter
+	f.FailUploadAfter = 0
+	f.mu.Unlock()
+
+	if failAfter > 0 {
+		_, _ = io.CopyN(io.Discard, r, failAfter)
+		return "", fmt.Errorf("fake drive: connection dropped after %d bytes", failAfter)
+	}
+	var buf bytes.Buffer
+	if _, err := io.CopyN(&buf, r, size); err != nil {
+		return "", fmt.Errorf("fake drive: short upload: %w", err)
+	}
+	if extra, _ := io.CopyN(io.Discard, r, 1); extra != 0 {
+		return "", fmt.Errorf("fake drive: body longer than declared size %d", size)
+	}
+
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.limit > 0 && f.usage+f.storedLocked()+size > f.limit {
+		return "", ErrQuotaExceeded
+	}
+	f.nextID++
+	id := "fake-" + strconv.Itoa(f.nextID)
+	f.objects[id] = buf.Bytes()
+	return id, nil
+}
+
+func (f *FakeDrive) Download(ctx context.Context, id string) (io.ReadCloser, error) {
+	if err := f.check(ctx, OpDownload, id, ""); err != nil {
+		return nil, err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	b, ok := f.objects[id]
+	if !ok {
+		return nil, ErrNotFound
+	}
+	return io.NopCloser(bytes.NewReader(bytes.Clone(b))), nil
+}
+
+func (f *FakeDrive) Delete(ctx context.Context, id string) error {
+	if err := f.check(ctx, OpDelete, id, ""); err != nil {
+		return err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if _, ok := f.objects[id]; !ok {
+		return ErrNotFound
+	}
+	delete(f.objects, id)
+	return nil
+}
+
+func (f *FakeDrive) Quota(ctx context.Context) (Quota, error) {
+	if err := f.check(ctx, OpQuota, "", ""); err != nil {
+		return Quota{}, err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return Quota{Limit: f.limit, Usage: f.usage + f.storedLocked()}, nil
+}
+
+// SetForeignUsage simulates space taken on the account by non-Pinakes data.
+func (f *FakeDrive) SetForeignUsage(n int64) {
+	f.mu.Lock()
+	f.usage = n
+	f.mu.Unlock()
+}
+
+// Corrupt flips one byte of a stored object, simulating silent corruption.
+func (f *FakeDrive) Corrupt(id string, offset int) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.objects[id][offset] ^= 0xFF
+}
+
+// Remove deletes an object behind the app's back (e.g. user deleted it in Drive UI).
+func (f *FakeDrive) Remove(id string) {
+	f.mu.Lock()
+	delete(f.objects, id)
+	f.mu.Unlock()
+}
+
+func (f *FakeDrive) Len() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.objects)
+}
+
+func (f *FakeDrive) check(ctx context.Context, op Op, id, name string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	f.mu.Lock()
+	fault := f.Fault
+	f.mu.Unlock()
+	if fault != nil {
+		return fault(op, id, name)
+	}
+	return nil
+}
+
+func (f *FakeDrive) storedLocked() int64 {
+	var n int64
+	for _, b := range f.objects {
+		n += int64(len(b))
+	}
+	return n
+}

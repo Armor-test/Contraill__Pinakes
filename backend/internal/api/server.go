@@ -4,27 +4,51 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
 	"time"
+
+	"github.com/Contraill/Pinakes/backend/internal/auth"
+	"github.com/Contraill/Pinakes/backend/internal/config"
+	"github.com/Contraill/Pinakes/backend/internal/store"
 )
 
-type Pinger interface {
-	Ping(ctx context.Context) error
+type Server struct {
+	Store  *store.Store
+	Config config.Config
+	// SetupToken authorizes creating the first Owner; empty once an owner exists.
+	SetupToken string
+	limiter    *auth.Limiter
 }
 
-type Server struct {
-	DB     Pinger
-	WebDir string
+func New(cfg config.Config, st *store.Store, setupToken string) *Server {
+	return &Server{Store: st, Config: cfg, SetupToken: setupToken, limiter: auth.NewLimiter(10, 15*time.Minute)}
 }
 
 // Routes lists every API route; contract_test.go checks each one exists in
 // api/openapi.yaml so the spec cannot silently drift from the code.
 func (s *Server) Routes() map[string]http.HandlerFunc {
 	return map[string]http.HandlerFunc{
-		"GET /api/v1/health": s.health,
+		"GET /api/v1/health":   s.health,
+		"GET /api/v1/instance": s.instance,
+
+		"POST /api/v1/setup":         s.setup,
+		"POST /api/v1/auth/register": s.register,
+		"POST /api/v1/auth/login":    s.login,
+		"POST /api/v1/auth/logout":   s.logout,
+		"GET /api/v1/auth/me":        s.withUser(s.me),
+
+		"GET /api/v1/admin/settings":         s.ownerOnly(s.getSettings),
+		"PATCH /api/v1/admin/settings":       s.ownerOnly(s.updateSettings),
+		"GET /api/v1/admin/users":            s.ownerOnly(s.listUsers),
+		"PATCH /api/v1/admin/users/{userId}": s.ownerOnly(s.updateUser),
+		"GET /api/v1/files":                  s.withUser(s.listFiles),
+		"POST /api/v1/folders":               s.withUser(s.createFolder),
+		"DELETE /api/v1/files/{fileId}":      s.withUser(s.deleteFile),
 	}
 }
 
@@ -34,18 +58,19 @@ func (s *Server) Handler() http.Handler {
 		mux.HandleFunc(pattern, h)
 	}
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, http.StatusNotFound, errorBody{"not_found"})
+		writeError(w, http.StatusNotFound, "not_found")
 	})
-	if s.WebDir != "" {
-		mux.Handle("/", spa(s.WebDir))
+	if s.Config.WebDir != "" {
+		mux.Handle("/", spa(s.Config.WebDir))
 	}
-	return securityHeaders(mux)
+	// Rejects cross-origin state-changing browser requests (Sec-Fetch-Site / Origin).
+	return securityHeaders(http.NewCrossOriginProtection().Handler(mux))
 }
 
 func (s *Server) health(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
 	defer cancel()
-	if err := s.DB.Ping(ctx); err != nil {
+	if err := s.Store.Ping(ctx); err != nil {
 		slog.WarnContext(ctx, "health: db ping failed", "error", err)
 		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"status": "degraded", "db": "down"})
 		return
@@ -53,14 +78,62 @@ func (s *Server) health(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok", "db": "ok"})
 }
 
-type errorBody struct {
-	Error string `json:"error"`
-}
-
 func writeJSON(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(v)
+}
+
+func writeError(w http.ResponseWriter, status int, code string) {
+	writeJSON(w, status, map[string]string{"error": code})
+}
+
+// readJSON decodes a small JSON body strictly; on failure it has already responded.
+func readJSON(w http.ResponseWriter, r *http.Request, v any) bool {
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(v); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_request")
+		return false
+	}
+	return true
+}
+
+// fail maps store errors to HTTP responses.
+func fail(w http.ResponseWriter, r *http.Request, err error) {
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		writeError(w, http.StatusNotFound, "not_found")
+	case errors.Is(err, store.ErrUsernameTaken):
+		writeError(w, http.StatusConflict, "username_taken")
+	case errors.Is(err, store.ErrOwnerExists):
+		writeError(w, http.StatusConflict, "owner_exists")
+	case errors.Is(err, store.ErrNameTaken):
+		writeError(w, http.StatusConflict, "name_taken")
+	case errors.Is(err, store.ErrFolderNotEmpty):
+		writeError(w, http.StatusConflict, "folder_not_empty")
+	case errors.Is(err, store.ErrQuotaExceeded):
+		writeError(w, http.StatusRequestEntityTooLarge, "quota_exceeded")
+	case errors.Is(err, errors.ErrUnsupported):
+		writeError(w, http.StatusNotImplemented, "not_implemented")
+	default:
+		slog.ErrorContext(r.Context(), "request failed", "method", r.Method, "path", r.URL.Path, "error", err)
+		writeError(w, http.StatusInternalServerError, "internal")
+	}
+}
+
+func (s *Server) clientIP(r *http.Request) string {
+	if h := s.Config.ClientIPHeader; h != "" {
+		if ip := r.Header.Get(h); ip != "" {
+			return ip
+		}
+	}
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		return r.RemoteAddr
+	}
+	return host
 }
 
 // spa serves built frontend files and falls back to index.html for client routes.

@@ -15,5 +15,9 @@ test-unit:     ## Fast tests without Docker (Mongo tests are skipped)
 web-check:
 	cd web && npm ci && npm run lint && npm run build
 
-e2e: up        ## Browser smoke tests against the running stack
-	cd web && npx playwright test
+E2E = PINAKES_SETUP_TOKEN=e2e-setup-token PINAKES_PORT=8081 docker compose -p pinakes-e2e
+
+e2e:           ## Browser tests on a throwaway stack (own project + volumes, port 8081)
+	$(E2E) up --build -d --wait
+	cd web && PINAKES_E2E_URL=http://localhost:8081 PINAKES_SETUP_TOKEN=e2e-setup-token npx playwright test; \
+	  status=$$?; cd .. && $(E2E) down -v; exit $$status

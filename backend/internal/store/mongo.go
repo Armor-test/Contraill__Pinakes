@@ -39,7 +39,36 @@ func Connect(ctx context.Context, uri, dbName string) (*Store, error) {
 		_ = client.Disconnect(context.Background())
 		return nil, errors.New("mongo is not running as a replica set (start mongod with --replSet)")
 	}
-	return &Store{Client: client, DB: client.Database(dbName)}, nil
+	st := &Store{Client: client, DB: client.Database(dbName)}
+	if err := st.ensureIndexes(ctx); err != nil {
+		_ = client.Disconnect(context.Background())
+		return nil, fmt.Errorf("mongo indexes: %w", err)
+	}
+	return st, nil
+}
+
+func (s *Store) ensureIndexes(ctx context.Context) error {
+	idx := map[string][]mongo.IndexModel{
+		"users": {
+			{Keys: bson.D{{Key: "username", Value: 1}}, Options: options.Index().SetUnique(true)},
+			{Keys: bson.D{{Key: "role", Value: 1}}, Options: options.Index().SetName("single_owner").SetUnique(true).
+				SetPartialFilterExpression(bson.M{"role": RoleOwner})},
+		},
+		"sessions": {
+			{Keys: bson.D{{Key: "expiresAt", Value: 1}}, Options: options.Index().SetExpireAfterSeconds(0)},
+			{Keys: bson.D{{Key: "userId", Value: 1}}},
+		},
+		"entries": {
+			{Keys: bson.D{{Key: "ownerId", Value: 1}, {Key: "parentId", Value: 1}, {Key: "name", Value: 1}},
+				Options: options.Index().SetUnique(true)},
+		},
+	}
+	for coll, models := range idx {
+		if _, err := s.DB.Collection(coll).Indexes().CreateMany(ctx, models); err != nil {
+			return fmt.Errorf("%s: %w", coll, err)
+		}
+	}
+	return nil
 }
 
 func (s *Store) Ping(ctx context.Context) error {

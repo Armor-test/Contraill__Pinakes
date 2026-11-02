@@ -1,26 +1,45 @@
 package config
 
-import "os"
+import (
+	"os"
+	"strconv"
+)
 
 type Config struct {
 	Addr     string // HTTP listen address
 	MongoURI string
 	MongoDB  string
 	WebDir   string // built SPA directory; empty disables static serving
+
+	SetupToken     string // first-owner token; random and logged when empty
+	CookieSecure   bool   // false only for plain-HTTP LAN access without TLS
+	ClientIPHeader string // e.g. CF-Connecting-IP when behind a trusted proxy
+	DefaultQuota   int64  // bytes for newly registered users
 }
 
 func FromEnv() Config {
 	return Config{
-		Addr:     env("PINAKES_ADDR", ":8080"),
-		MongoURI: env("PINAKES_MONGO_URI", "mongodb://localhost:27017/?directConnection=true"),
-		MongoDB:  env("PINAKES_MONGO_DB", "pinakes"),
-		WebDir:   os.Getenv("PINAKES_WEB_DIR"),
+		Addr:           env("PINAKES_ADDR", ":8080"),
+		MongoURI:       env("PINAKES_MONGO_URI", "mongodb://localhost:27017/?directConnection=true"),
+		MongoDB:        env("PINAKES_MONGO_DB", "pinakes"),
+		WebDir:         os.Getenv("PINAKES_WEB_DIR"),
+		SetupToken:     os.Getenv("PINAKES_SETUP_TOKEN"),
+		CookieSecure:   env("PINAKES_COOKIE_SECURE", "true") != "false",
+		ClientIPHeader: os.Getenv("PINAKES_CLIENT_IP_HEADER"),
+		DefaultQuota:   envInt("PINAKES_DEFAULT_QUOTA_BYTES", 5<<30),
 	}
 }
 
 func env(key, def string) string {
 	if v := os.Getenv(key); v != "" {
 		return v
+	}
+	return def
+}
+
+func envInt(key string, def int64) int64 {
+	if n, err := strconv.ParseInt(os.Getenv(key), 10, 64); err == nil {
+		return n
 	}
 	return def
 }

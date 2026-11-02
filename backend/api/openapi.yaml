@@ -30,10 +30,26 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Health" }
 
+  /api/v1/instance:
+    get:
+      operationId: instance
+      security: []
+      summary: Public instance state for the login screen
+      responses:
+        "200":
+          description: Instance state
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [setupRequired, registrationOpen]
+                properties:
+                  setupRequired: { type: boolean }
+                  registrationOpen: { type: boolean }
+
   /api/v1/setup:
     post:
       operationId: setupOwner
-      x-milestone: M1
       security: []
       summary: Create the first Owner with the one-time setup token (atomic, once)
       requestBody:
@@ -51,11 +67,11 @@ paths:
         "201": { $ref: "#/components/responses/Me" }
         "403": { $ref: "#/components/responses/Error" }
         "409": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
 
   /api/v1/auth/register:
     post:
       operationId: register
-      x-milestone: M1
       security: []
       summary: Self-registration; only when the Owner has opened registration
       requestBody: { $ref: "#/components/requestBodies/Credentials" }
@@ -66,7 +82,6 @@ paths:
   /api/v1/auth/login:
     post:
       operationId: login
-      x-milestone: M1
       security: []
       summary: Start a session (sets HttpOnly session cookie; rate limited)
       requestBody: { $ref: "#/components/requestBodies/Credentials" }
@@ -79,7 +94,6 @@ paths:
     post:
       operationId: logout
       summary: End the current session
-      x-milestone: M1
       responses:
         "204": { description: Session ended }
 
@@ -87,7 +101,6 @@ paths:
     get:
       operationId: me
       summary: Current user
-      x-milestone: M1
       responses:
         "200": { $ref: "#/components/responses/Me" }
         "401": { $ref: "#/components/responses/Error" }
@@ -96,7 +109,6 @@ paths:
     get:
       operationId: getSettings
       summary: Instance settings (Owner)
-      x-milestone: M1
       responses:
         "200":
           description: Instance settings
@@ -106,7 +118,6 @@ paths:
     patch:
       operationId: updateSettings
       summary: Open/close registration (Owner)
-      x-milestone: M1
       requestBody:
         required: true
         content:
@@ -124,7 +135,6 @@ paths:
     get:
       operationId: listUsers
       summary: List users (Owner)
-      x-milestone: M1
       responses:
         "200":
           description: All users (Owner only)
@@ -139,7 +149,6 @@ paths:
     patch:
       operationId: updateUser
       summary: Disable a user or change quota (Owner)
-      x-milestone: M1
       parameters:
         - { name: userId, in: path, required: true, schema: { type: string } }
       requestBody:
@@ -164,7 +173,6 @@ paths:
     get:
       operationId: listFiles
       summary: List entries in a folder
-      x-milestone: M2
       parameters:
         - { name: folderId, in: query, schema: { type: string } }
       responses:
@@ -180,7 +188,6 @@ paths:
     post:
       operationId: createFolder
       summary: Create a folder
-      x-milestone: M2
       requestBody:
         required: true
         content:
@@ -201,13 +208,13 @@ paths:
   /api/v1/files/{fileId}:
     delete:
       operationId: deleteFile
-      summary: Delete a file or folder
-      x-milestone: M2
+      summary: Delete an empty folder (file deletion arrives in M2)
       parameters:
         - { name: fileId, in: path, required: true, schema: { type: string } }
       responses:
-        "204": { description: Tombstoned; chunks are garbage collected later }
+        "204": { description: Deleted }
         "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
 
   /api/v1/files/{fileId}/content:
     get:
@@ -351,6 +358,8 @@ components:
         disabled: { type: boolean }
         quotaBytes: { type: integer, format: int64, description: "Logical limit, not reserved physical space" }
         usedBytes: { type: integer, format: int64 }
+        reservedBytes: { type: integer, format: int64, description: Held by uploads in progress }
+        createdAt: { type: string, format: date-time }
     Entry:
       type: object
       required: [id, name, kind]
@@ -360,6 +369,7 @@ components:
         kind: { type: string, enum: [file, folder] }
         size: { type: integer, format: int64 }
         createdAt: { type: string, format: date-time }
+        parentId: { type: [string, "null"] }
     Upload:
       type: object
       required: [id, status, chunkSize, receivedChunks]

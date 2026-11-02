@@ -22,8 +22,16 @@ services:
     build: .
     environment:
       PINAKES_MONGO_URI: mongodb://mongo:27017/?replicaSet=rs0
+      PINAKES_SETUP_TOKEN: ${PINAKES_SETUP_TOKEN:-}
+      PINAKES_COOKIE_SECURE: ${PINAKES_COOKIE_SECURE:-true}
     ports:
-      - "8080:8080"
+      - "${PINAKES_PORT:-8080}:8080"
+    healthcheck:
+      test: ["CMD", "/pinakes", "healthcheck"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+    restart: unless-stopped
     depends_on:
       mongo:
         condition: service_healthy

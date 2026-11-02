@@ -1,0 +1,203 @@
+package store_test
+
+import (
+	"context"
+	"errors"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/Contraill/Pinakes/backend/internal/store"
+	"github.com/Contraill/Pinakes/backend/internal/store/storetest"
+	"go.mongodb.org/mongo-driver/v2/bson"
+	"go.mongodb.org/mongo-driver/v2/mongo"
+)
+
+var ctx = context.Background()
+
+func TestTransactionsWork(t *testing.T) {
+	s := storetest.New(t)
+	coll := s.DB.Collection("tx")
+	if err := s.DB.CreateCollection(ctx, "tx"); err != nil {
+		t.Fatal(err)
+	}
+	sess, err := s.Client.StartSession()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sess.EndSession(ctx)
+	_, err = sess.WithTransaction(ctx, func(ctx context.Context) (any, error) {
+		if _, err := coll.InsertOne(ctx, bson.M{"_id": 1}); err != nil {
+			return nil, err
+		}
+		return coll.InsertOne(ctx, bson.M{"_id": 1}) // duplicate -> whole tx aborts
+	})
+	if !mongo.IsDuplicateKeyError(err) {
+		t.Fatalf("want duplicate key error, got %v", err)
+	}
+	if n, _ := coll.CountDocuments(ctx, bson.M{}); n != 0 {
+		t.Fatalf("aborted transaction left %d documents", n)
+	}
+}
+
+func TestConcurrentOwnerCreationYieldsExactlyOne(t *testing.T) {
+	s := storetest.New(t)
+	var ok, exists atomic.Int32
+	var wg sync.WaitGroup
+	for i := range 20 {
+		wg.Go(func() {
+			_, err := s.CreateUser(ctx, "owner"+string(rune('a'+i)), "h", store.RoleOwner, 0)
+			switch {
+			case err == nil:
+				ok.Add(1)
+			case errors.Is(err, store.ErrOwnerExists):
+				exists.Add(1)
+			default:
+				t.Error(err)
+			}
+		})
+	}
+	wg.Wait()
+	if ok.Load() != 1 || exists.Load() != 19 {
+		t.Fatalf("created=%d rejected=%d", ok.Load(), exists.Load())
+	}
+}
+
+func TestDuplicateUsername(t *testing.T) {
+	s := storetest.New(t)
+	if _, err := s.CreateUser(ctx, "alice", "h", store.RoleUser, 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.CreateUser(ctx, "alice", "h", store.RoleUser, 0); !errors.Is(err, store.ErrUsernameTaken) {
+		t.Fatalf("want ErrUsernameTaken, got %v", err)
+	}
+}
+
+func TestParallelReservationsNeverExceedQuota(t *testing.T) {
+	s := storetest.New(t)
+	u, err := s.CreateUser(ctx, "alice", "h", store.RoleUser, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var granted atomic.Int32
+	var wg sync.WaitGroup
+	for range 50 {
+		wg.Go(func() {
+			err := s.ReserveQuota(ctx, u.ID, 7)
+			if err == nil {
+				granted.Add(1)
+			} else if !errors.Is(err, store.ErrQuotaExceeded) {
+				t.Error(err)
+			}
+		})
+	}
+	wg.Wait()
+	got, _ := s.UserByID(ctx, u.ID)
+	if granted.Load() != 14 || got.ReservedBytes != 98 {
+		t.Fatalf("granted=%d reserved=%d, want 14 and 98", granted.Load(), got.ReservedBytes)
+	}
+
+	if err := s.CommitQuota(ctx, u.ID, 7); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ReleaseQuota(ctx, u.ID, 91); err != nil {
+		t.Fatal(err)
+	}
+	got, _ = s.UserByID(ctx, u.ID)
+	if got.UsedBytes != 7 || got.ReservedBytes != 0 {
+		t.Fatalf("used=%d reserved=%d", got.UsedBytes, got.ReservedBytes)
+	}
+	if err := s.ReserveQuota(ctx, u.ID, 94); !errors.Is(err, store.ErrQuotaExceeded) {
+		t.Fatalf("used(7)+94 > 100 must fail, got %v", err)
+	}
+}
+
+func TestSessionsDieWithDisabledUser(t *testing.T) {
+	s := storetest.New(t)
+	u, _ := s.CreateUser(ctx, "alice", "h", store.RoleUser, 0)
+	if err := s.CreateSession(ctx, "tok", u.ID, time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.CreateSession(ctx, "old", u.ID, -time.Second); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.SessionUser(ctx, "tok"); err != nil || got.ID != u.ID {
+		t.Fatalf("live session: %v", err)
+	}
+	if _, err := s.SessionUser(ctx, "old"); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("expired session accepted: %v", err)
+	}
+	disabled := true
+	if _, err := s.UpdateUser(ctx, u.ID, store.UserUpdate{Disabled: &disabled}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.SessionUser(ctx, "tok"); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("disabled user's session accepted: %v", err)
+	}
+}
+
+func TestEntriesAreOwnerScoped(t *testing.T) {
+	s := storetest.New(t)
+	a, _ := s.CreateUser(ctx, "alice", "h", store.RoleUser, 0)
+	b, _ := s.CreateUser(ctx, "bob", "h", store.RoleUser, 0)
+
+	bf, err := s.CreateFolder(ctx, b.ID, nil, "secret")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Entry(ctx, a.ID, bf.ID); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("alice read bob's entry: %v", err)
+	}
+	if _, err := s.ListEntries(ctx, a.ID, &bf.ID); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("alice listed bob's folder: %v", err)
+	}
+	if _, err := s.CreateFolder(ctx, a.ID, &bf.ID, "x"); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("alice created inside bob's folder: %v", err)
+	}
+	if err := s.DeleteEntry(ctx, a.ID, bf.ID); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("alice deleted bob's folder: %v", err)
+	}
+	if _, err := s.CreateFolder(ctx, a.ID, nil, "secret"); err != nil {
+		t.Fatalf("same name for a different owner must be allowed: %v", err)
+	}
+	if _, err := s.CreateFolder(ctx, b.ID, nil, "secret"); !errors.Is(err, store.ErrNameTaken) {
+		t.Fatalf("want ErrNameTaken, got %v", err)
+	}
+}
+
+func TestFolderDeleteRespectsChildren(t *testing.T) {
+	s := storetest.New(t)
+	u, _ := s.CreateUser(ctx, "alice", "h", store.RoleUser, 0)
+	parent, _ := s.CreateFolder(ctx, u.ID, nil, "p")
+	child, err := s.CreateFolder(ctx, u.ID, &parent.ID, "c")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DeleteEntry(ctx, u.ID, parent.ID); !errors.Is(err, store.ErrFolderNotEmpty) {
+		t.Fatalf("want ErrFolderNotEmpty, got %v", err)
+	}
+	if _, err := s.CreateFolder(ctx, u.ID, &parent.ID, "c"); !errors.Is(err, store.ErrNameTaken) {
+		t.Fatalf("want ErrNameTaken, got %v", err)
+	}
+	if err := s.DeleteEntry(ctx, u.ID, child.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DeleteEntry(ctx, u.ID, parent.ID); err != nil {
+		t.Fatalf("failed name collision must not leave childCount raised: %v", err)
+	}
+}
+
+func TestSettingsDefaultClosed(t *testing.T) {
+	s := storetest.New(t)
+	st, err := s.GetSettings(ctx)
+	if err != nil || st.RegistrationOpen {
+		t.Fatalf("default settings = %+v, %v", st, err)
+	}
+	if err := s.SaveSettings(ctx, store.Settings{RegistrationOpen: true}); err != nil {
+		t.Fatal(err)
+	}
+	if st, _ := s.GetSettings(ctx); !st.RegistrationOpen {
+		t.Fatal("setting not persisted")
+	}
+}

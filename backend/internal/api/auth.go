@@ -1,0 +1,205 @@
+package api
+
+import (
+	"errors"
+	"net/http"
+	"regexp"
+	"strings"
+	"time"
+
+	"github.com/Contraill/Pinakes/backend/internal/auth"
+	"github.com/Contraill/Pinakes/backend/internal/store"
+)
+
+const (
+	sessionCookie = "pinakes_session"
+	sessionTTL    = 14 * 24 * time.Hour
+)
+
+var usernameRe = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{2,31}$`)
+
+type credentials struct {
+	SetupToken string `json:"setupToken,omitempty"`
+	Username   string `json:"username"`
+	Password   string `json:"password"`
+}
+
+// valid normalizes the username and enforces basic password rules.
+func (c *credentials) valid() bool {
+	c.Username = strings.ToLower(strings.TrimSpace(c.Username))
+	return usernameRe.MatchString(c.Username) && len(c.Password) >= 10 && len(c.Password) <= 1024
+}
+
+func (s *Server) instance(w http.ResponseWriter, r *http.Request) {
+	hasOwner, err := s.Store.HasOwner(r.Context())
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	st, err := s.Store.GetSettings(r.Context())
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"setupRequired": !hasOwner, "registrationOpen": st.RegistrationOpen})
+}
+
+func (s *Server) setup(w http.ResponseWriter, r *http.Request) {
+	var c credentials
+	if !readJSON(w, r, &c) {
+		return
+	}
+	if !s.limiter.Allow("setup-ip:" + s.clientIP(r)) {
+		writeError(w, http.StatusTooManyRequests, "rate_limited")
+		return
+	}
+	if s.SetupToken == "" || !auth.ConstantTimeEqual(c.SetupToken, s.SetupToken) {
+		writeError(w, http.StatusForbidden, "invalid_setup_token")
+		return
+	}
+	s.createAccount(w, r, c, store.RoleOwner)
+}
+
+func (s *Server) register(w http.ResponseWriter, r *http.Request) {
+	var c credentials
+	if !readJSON(w, r, &c) {
+		return
+	}
+	if !s.limiter.Allow("register-ip:" + s.clientIP(r)) {
+		writeError(w, http.StatusTooManyRequests, "rate_limited")
+		return
+	}
+	st, err := s.Store.GetSettings(r.Context())
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	if !st.RegistrationOpen {
+		writeError(w, http.StatusForbidden, "registration_closed")
+		return
+	}
+	s.createAccount(w, r, c, store.RoleUser)
+}
+
+func (s *Server) createAccount(w http.ResponseWriter, r *http.Request, c credentials, role store.Role) {
+	if !c.valid() {
+		writeError(w, http.StatusBadRequest, "invalid_credentials_format")
+		return
+	}
+	hash, err := auth.HashPassword(c.Password)
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	u, err := s.Store.CreateUser(r.Context(), c.Username, hash, role, s.Config.DefaultQuota)
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	if err := s.startSession(w, r, u); err != nil {
+		fail(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, u)
+}
+
+func (s *Server) login(w http.ResponseWriter, r *http.Request) {
+	var c credentials
+	if !readJSON(w, r, &c) {
+		return
+	}
+	c.Username = strings.ToLower(strings.TrimSpace(c.Username))
+	if !s.limiter.Allow("login-ip:"+s.clientIP(r), "login-user:"+c.Username) {
+		writeError(w, http.StatusTooManyRequests, "rate_limited")
+		return
+	}
+	u, err := s.Store.UserByUsername(r.Context(), c.Username)
+	if errors.Is(err, store.ErrNotFound) {
+		auth.BurnPasswordCheck(c.Password)
+		writeError(w, http.StatusUnauthorized, "invalid_credentials")
+		return
+	}
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	if ok, err := auth.VerifyPassword(c.Password, u.PasswordHash); err != nil || !ok {
+		writeError(w, http.StatusUnauthorized, "invalid_credentials")
+		return
+	}
+	if u.Disabled {
+		writeError(w, http.StatusForbidden, "account_disabled")
+		return
+	}
+	s.limiter.Reset("login-user:" + c.Username)
+	if err := s.startSession(w, r, u); err != nil {
+		fail(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, u)
+}
+
+func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
+	if c, err := r.Cookie(sessionCookie); err == nil {
+		if err := s.Store.DeleteSession(r.Context(), auth.TokenID(c.Value)); err != nil {
+			fail(w, r, err)
+			return
+		}
+	}
+	s.setSessionCookie(w, "", -1)
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) me(w http.ResponseWriter, r *http.Request, u *store.User) {
+	writeJSON(w, http.StatusOK, u)
+}
+
+func (s *Server) startSession(w http.ResponseWriter, r *http.Request, u *store.User) error {
+	tok := auth.NewToken()
+	if err := s.Store.CreateSession(r.Context(), auth.TokenID(tok), u.ID, sessionTTL); err != nil {
+		return err
+	}
+	s.setSessionCookie(w, tok, int(sessionTTL.Seconds()))
+	return nil
+}
+
+func (s *Server) setSessionCookie(w http.ResponseWriter, value string, maxAge int) {
+	http.SetCookie(w, &http.Cookie{
+		Name: sessionCookie, Value: value, Path: "/", MaxAge: maxAge,
+		HttpOnly: true, Secure: s.Config.CookieSecure, SameSite: http.SameSiteLaxMode,
+	})
+}
+
+type userHandler func(http.ResponseWriter, *http.Request, *store.User)
+
+// withUser authenticates the session cookie; disabled users and expired
+// sessions get 401 on every request, not just at login.
+func (s *Server) withUser(h userHandler) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		c, err := r.Cookie(sessionCookie)
+		if err != nil {
+			writeError(w, http.StatusUnauthorized, "unauthorized")
+			return
+		}
+		u, err := s.Store.SessionUser(r.Context(), auth.TokenID(c.Value))
+		if errors.Is(err, store.ErrNotFound) {
+			writeError(w, http.StatusUnauthorized, "unauthorized")
+			return
+		}
+		if err != nil {
+			fail(w, r, err)
+			return
+		}
+		h(w, r, u)
+	}
+}
+
+func (s *Server) ownerOnly(h userHandler) http.HandlerFunc {
+	return s.withUser(func(w http.ResponseWriter, r *http.Request, u *store.User) {
+		if u.Role != store.RoleOwner {
+			writeError(w, http.StatusForbidden, "forbidden")
+			return
+		}
+		h(w, r, u)
+	})
+}

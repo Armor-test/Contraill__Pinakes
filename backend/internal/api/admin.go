@@ -1,0 +1,73 @@
+package api
+
+import (
+	"net/http"
+
+	"github.com/Contraill/Pinakes/backend/internal/store"
+	"go.mongodb.org/mongo-driver/v2/bson"
+)
+
+func (s *Server) getSettings(w http.ResponseWriter, r *http.Request, _ *store.User) {
+	st, err := s.Store.GetSettings(r.Context())
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, st)
+}
+
+func (s *Server) updateSettings(w http.ResponseWriter, r *http.Request, _ *store.User) {
+	var st store.Settings
+	if !readJSON(w, r, &st) {
+		return
+	}
+	if err := s.Store.SaveSettings(r.Context(), st); err != nil {
+		fail(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, st)
+}
+
+func (s *Server) listUsers(w http.ResponseWriter, r *http.Request, _ *store.User) {
+	users, err := s.Store.ListUsers(r.Context())
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, users)
+}
+
+func (s *Server) updateUser(w http.ResponseWriter, r *http.Request, owner *store.User) {
+	id, err := bson.ObjectIDFromHex(r.PathValue("userId"))
+	if err != nil {
+		writeError(w, http.StatusNotFound, "not_found")
+		return
+	}
+	var body struct {
+		Disabled   *bool  `json:"disabled"`
+		QuotaBytes *int64 `json:"quotaBytes"`
+	}
+	if !readJSON(w, r, &body) {
+		return
+	}
+	if body.QuotaBytes != nil && *body.QuotaBytes < 0 {
+		writeError(w, http.StatusBadRequest, "invalid_request")
+		return
+	}
+	if body.Disabled != nil && *body.Disabled && id == owner.ID {
+		writeError(w, http.StatusBadRequest, "cannot_disable_self")
+		return
+	}
+	u, err := s.Store.UpdateUser(r.Context(), id, store.UserUpdate{Disabled: body.Disabled, QuotaBytes: body.QuotaBytes})
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	if u.Disabled {
+		if err := s.Store.DeleteUserSessions(r.Context(), u.ID); err != nil {
+			fail(w, r, err)
+			return
+		}
+	}
+	writeJSON(w, http.StatusOK, u)
+}

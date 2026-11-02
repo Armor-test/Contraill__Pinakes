@@ -2,12 +2,40 @@
   color-scheme: light dark;
   font-family: system-ui, sans-serif;
   line-height: 1.5;
+  --border: color-mix(in srgb, currentColor 20%, transparent);
+  --muted: color-mix(in srgb, currentColor 60%, transparent);
+  --accent: #3b6fd8;
+  --danger: #c0392b;
 }
-body {
-  margin: 0;
-  padding: 2rem 1rem;
-}
-main {
-  max-width: 40rem;
-  margin: 0 auto;
-}
+body { margin: 0; padding: 1.5rem 1rem; }
+main { max-width: 56rem; margin: 0 auto; }
+main.narrow { max-width: 24rem; }
+header { display: flex; flex-wrap: wrap; align-items: center; gap: 1rem; border-bottom: 1px solid var(--border); margin-bottom: 1.5rem; }
+header h1 { margin: 0.5rem 0; font-size: 1.4rem; }
+header nav { display: flex; gap: 0.25rem; flex: 1; }
+header nav button.active { border-color: var(--accent); }
+.card { display: grid; gap: 0.75rem; padding: 1.25rem; border: 1px solid var(--border); border-radius: 8px; }
+.card h2 { margin: 0; }
+label { display: grid; gap: 0.25rem; }
+label:has(> input[type='checkbox']) { display: inline-flex; align-items: center; gap: 0.4rem; }
+input, button { font: inherit; padding: 0.45rem 0.7rem; border-radius: 6px; border: 1px solid var(--border); background: transparent; color: inherit; }
+button { cursor: pointer; }
+button:disabled { cursor: default; opacity: 0.6; }
+.card > button:not(.link) { background: var(--accent); color: white; border-color: var(--accent); }
+button.link { border: none; padding: 0.2rem; color: var(--accent); }
+button.link:disabled { color: inherit; opacity: 1; }
+button.danger { color: var(--danger); }
+.muted { color: var(--muted); font-size: 0.9rem; margin: 0; }
+[role='alert'] { color: var(--danger); margin: 0; }
+.row { display: flex; gap: 0.5rem; margin: 1rem 0; }
+.row input { flex: 1; min-width: 0; }
+.crumbs { display: flex; flex-wrap: wrap; gap: 0.25rem; }
+.crumbs button:not(:last-child)::after { content: ' /'; color: var(--muted); }
+.quota { display: grid; grid-template-columns: 1fr auto; gap: 0.25rem 1rem; align-items: center; margin-bottom: 1rem; }
+.quota meter { width: 100%; }
+.quota p { grid-column: 1 / -1; }
+.entries { list-style: none; padding: 0; margin: 0; }
+.entries li { display: flex; justify-content: space-between; align-items: center; padding: 0.35rem 0; border-bottom: 1px solid var(--border); }
+table { width: 100%; border-collapse: collapse; }
+th, td { text-align: left; padding: 0.4rem; border-bottom: 1px solid var(--border); }
+td input[type='number'] { width: 7rem; }

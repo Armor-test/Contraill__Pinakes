@@ -16,13 +16,14 @@ Durum: `[x]` bitti · `[~]` kısmen · `[ ]` yapılmadı. Ayrıntılı kapsam yo
 
 ## M1 — Identity & Multi-User
 
-- [ ] Setup token ile atomik ilk Owner
-- [ ] Kayıt varsayılan kapalı; Owner açıp kapatabilir
-- [ ] USER rolü, login/logout, Argon2id, HttpOnly session cookie
-- [ ] CSRF, login rate limit
-- [ ] Dosya/klasör sahipliği ve yetkilendirme
-- [ ] Owner: kullanıcı listeleme, devre dışı bırakma (oturumları düşürür), kota değiştirme
-- [ ] Atomik kişisel kota (`used + reserved + incoming`), UI'da "mantıksal limit" açıklaması
+- [x] Setup token ile atomik ilk Owner (unique partial index) → D-006
+- [x] Kayıt varsayılan kapalı; Owner açıp kapatabilir
+- [x] USER rolü, login/logout, Argon2id, HttpOnly session cookie
+- [x] CSRF (`http.CrossOriginProtection` + SameSite), login/setup/register rate limit
+- [x] Klasör sahipliği ve yetkilendirme (dosyalar M2'de aynı modeli kullanacak)
+- [x] Owner: kullanıcı listeleme, devre dışı bırakma (oturumları düşürür), kota değiştirme
+- [x] Atomik kişisel kota (`used + reserved + incoming`) store fonksiyonları; UI'da "mantıksal limit" açıklaması
+- [x] Testler: eşzamanlı setup, kapalı kayıt, ID tahminiyle erişim, kendi kotasını değiştirme, paralel rezervasyon, devre dışı oturum
 
 ## M2 — Encrypted Storage Engine
 

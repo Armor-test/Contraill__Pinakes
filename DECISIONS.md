@@ -45,3 +45,14 @@ Range/segment okuma ve resumable upload ihtiyaç doğunca (M2/M3) arayüze eklen
 - Her test kendi rastgele adlı veritabanını kullanır ve sonunda siler.
 - Contract test: koddaki her route OpenAPI'de bulunmalı ve `x-milestone` işareti taşımamalı.
 - Gerçek Google hesabıyla test yalnız elle ve geçici olarak yapılır; token revoke edilir, kayıt silinir (geliştirme kuralı 11).
+
+## D-006 — Kimlik, oturum ve yetki modeli (2026-11-02)
+
+- **Tek Owner.** `users` koleksiyonunda `role=OWNER` için unique partial index (`single_owner`) var. Eşzamanlı setup istekleri yarışsa bile ancak biri kazanır, diğerleri `409 owner_exists` alır. Setup token `PINAKES_SETUP_TOKEN`'dan okunur; yoksa açılışta rastgele üretilip log'a yazılır.
+- **Parola.** Argon2id, OWASP'ın asgari profili (m=19 MiB, t=2, p=1). Parametreler PHC hash'inin içinde saklanır, böylece sonradan yükseltilebilir. Bilinmeyen kullanıcı için de sahte bir doğrulama çalıştırılır ki süre farkından kullanıcı adı sızmasın.
+- **Oturum.** Opak, 256 bit rastgele token; HttpOnly, Secure, SameSite=Lax cookie (`pinakes_session`). DB'de token'ın kendisi değil SHA-256'sı tutulur. Ömrü 14 gün, süresi geçenleri TTL index temizler. Kullanıcı her istekte yeniden doğrulanır; devre dışı bırakılan kullanıcının oturumları silinir ve sonraki isteği zaten 401 alır.
+- **CSRF.** Go'nun `http.CrossOriginProtection`'ı (Sec-Fetch-Site/Origin kontrolü) ve SameSite=Lax birlikte kullanılıyor. Token tabanlı ayrı bir CSRF katmanı yok.
+- **Rate limit.** Bellekte sabit pencere: IP başına ve kullanıcı adı başına 15 dakikada 10 deneme. Sınırı: süreç yeniden başlayınca sıfırlanır ve tek instance içindir. Proxy arkasında gerçek IP için `PINAKES_CLIENT_IP_HEADER` kullanılır (örn. `CF-Connecting-IP`).
+- **Sahiplik.** Her entry sorgusu `ownerId` ile filtrelenir; başka kullanıcıya ait bir ID her zaman 404 döner. **Owner rolü başka kullanıcıların dosyalarına erişim vermez.**
+- **Kota.** Tek belge üzerinde koşullu `$inc` ile yapılır: `used + reserved + n <= quota` sağlanmıyorsa güncelleme eşleşmez ve istek reddedilir. Transaction gerekmez ve paralel isteklerde aşım imkânsızdır. Kota mantıksal bir limittir; fiziksel kapasite rezervasyonu M3'te ayrıca yapılacak.
+- **Klasör silme yarışı.** Üst klasörde `childCount` tutulur. Alt öğe eklenmeden önce sayaç artırılır, silme ise `DeleteOne({childCount: 0})` ile yapılır.

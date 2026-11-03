@@ -1,10 +1,12 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { api, errorText, formatBytes, type Entry, type User } from '../api'
+import { useI18n } from '../i18n'
 
 type Crumb = { id: string | null; name: string }
 
 export function Files({ me }: { me: User }) {
-  const [path, setPath] = useState<Crumb[]>([{ id: null, name: 'Dosyalarım' }])
+  const { t } = useI18n()
+  const [path, setPath] = useState<Crumb[]>([{ id: null, name: '' }])
   const [entries, setEntries] = useState<Entry[]>([])
   const [error, setError] = useState('')
   const [version, setVersion] = useState(0)
@@ -17,9 +19,9 @@ export function Files({ me }: { me: User }) {
         setEntries(list)
         setError('')
       },
-      (e) => setError(errorText(e)),
+      (e) => setError(errorText(e, t)),
     )
-  }, [folder.id, version])
+  }, [folder.id, version, t])
 
   async function create(e: FormEvent<HTMLFormElement>) {
     e.preventDefault()
@@ -30,7 +32,7 @@ export function Files({ me }: { me: User }) {
       form.reset()
       reload()
     } catch (err) {
-      setError(errorText(err))
+      setError(errorText(err, t))
     }
   }
 
@@ -39,7 +41,7 @@ export function Files({ me }: { me: User }) {
       await api('DELETE', `/files/${entry.id}`)
       reload()
     } catch (err) {
-      setError(errorText(err))
+      setError(errorText(err, t))
     }
   }
 
@@ -48,29 +50,29 @@ export function Files({ me }: { me: User }) {
   return (
     <section>
       <div className="quota">
-        <meter min={0} max={100} value={pct} aria-label="Kota kullanımı" />
+        <meter min={0} max={100} value={pct} aria-label={t('files.quotaLabel')} />
         <span>
           {formatBytes(me.usedBytes)} / {formatBytes(me.quotaBytes)}
         </span>
-        <p className="muted">Kota kişisel bir mantıksal limittir; Drive'da sizin için fiziksel alan ayırmaz.</p>
+        <p className="muted">{t('files.quotaNote')}</p>
       </div>
 
-      <nav aria-label="Konum" className="crumbs">
+      <nav aria-label={t('files.location')} className="crumbs">
         {path.map((c, i) => (
           <button key={c.id ?? 'root'} className="link" disabled={i === path.length - 1} onClick={() => setPath(path.slice(0, i + 1))}>
-            {c.name}
+            {c.id === null ? t('files.root') : c.name}
           </button>
         ))}
       </nav>
 
       <form className="row" onSubmit={create}>
-        <input name="name" placeholder="Yeni klasör adı" required aria-label="Yeni klasör adı" />
-        <button>Klasör oluştur</button>
+        <input name="name" placeholder={t('files.newFolder')} required aria-label={t('files.newFolder')} />
+        <button>{t('files.createFolder')}</button>
       </form>
       {error && <p role="alert">{error}</p>}
 
       {entries.length === 0 ? (
-        <p className="muted">Bu klasör boş.</p>
+        <p className="muted">{t('files.empty')}</p>
       ) : (
         <ul className="entries">
           {entries.map((e) => (
@@ -82,8 +84,8 @@ export function Files({ me }: { me: User }) {
               ) : (
                 <span>📄 {e.name}</span>
               )}
-              <button className="danger" onClick={() => remove(e)} aria-label={`${e.name} sil`}>
-                Sil
+              <button className="danger" onClick={() => remove(e)} aria-label={t('files.deleteNamed', { name: e.name })}>
+                {t('files.delete')}
               </button>
             </li>
           ))}

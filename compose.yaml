@@ -79,8 +79,11 @@ services:
     volumes:
       - ./web:/src/web
       - e2e-modules:/src/web/node_modules
+    # Share the app's network namespace: Chromium upgrades http:// for hostnames
+    # like "app" to HTTPS, but not for localhost.
+    network_mode: service:app
     environment:
-      PINAKES_E2E_URL: http://app:8080
+      PINAKES_E2E_URL: http://localhost:8080
       PINAKES_SETUP_TOKEN: ${PINAKES_SETUP_TOKEN:-}
       CI: ${CI:-}
     command: ["sh", "-c", "npm ci && npx playwright test --output /tmp/test-results"]

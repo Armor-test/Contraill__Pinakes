@@ -1,3 +1,5 @@
+import { isKey, type T } from './i18n'
+
 export type User = {
   id: string
   username: string
@@ -32,23 +34,10 @@ export async function api<T>(method: string, path: string, body?: unknown): Prom
   return data as T
 }
 
-const messages: Record<string, string> = {
-  invalid_credentials: 'Kullanıcı adı veya parola hatalı.',
-  invalid_credentials_format: 'Kullanıcı adı 3–32 karakter (a-z, 0-9, . _ -), parola en az 10 karakter olmalı.',
-  invalid_setup_token: 'Kurulum anahtarı geçersiz.',
-  owner_exists: 'Kurulum zaten tamamlanmış.',
-  username_taken: 'Bu kullanıcı adı alınmış.',
-  registration_closed: 'Kayıtlar kapalı.',
-  account_disabled: 'Hesap devre dışı.',
-  rate_limited: 'Çok fazla deneme. Biraz sonra tekrar deneyin.',
-  name_taken: 'Bu klasörde aynı isimde bir öğe var.',
-  folder_not_empty: 'Klasör boş değil.',
-  invalid_name: 'Geçersiz isim.',
-  cannot_disable_self: 'Kendi hesabınızı devre dışı bırakamazsınız.',
-}
-
-export function errorText(e: unknown): string {
-  return e instanceof ApiError ? (messages[e.code] ?? `Hata: ${e.code}`) : 'Sunucuya ulaşılamadı.'
+export function errorText(e: unknown, t: T): string {
+  if (!(e instanceof ApiError)) return t('err.network')
+  const key = `err.${e.code}`
+  return isKey(key) ? t(key) : t('err.unknown', { code: e.code })
 }
 
 export function formatBytes(n: number): string {

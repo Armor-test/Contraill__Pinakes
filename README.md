@@ -6,18 +6,28 @@ Birden çok Google Drive hesabını tek, şifreli bir depolama havuzu olarak kul
 
 ## Çalıştırma
 
-Gereken: Docker ve Docker Compose.
+Gereken tek şey Docker ve Docker Compose. Testler de container içinde çalışır.
 
 ```sh
 make up      # http://localhost:8080  (app + MongoDB replica set)
-make test    # Go unit + Mongo integration testleri, web lint/build
-make e2e     # Playwright smoke testleri
+make test    # Go unit + Mongo integration, gofmt/vet, web lint/build, OpenAPI lint
+make e2e     # Playwright, kendi projesi ve volume'leriyle geçici yığında (port 8081)
 make down
 ```
 
-Docker olmadan hızlı geri bildirim için `make test-unit` kullanın (Mongo testleri bu durumda atlanır).
+### Geliştirme makinesi + uzak çalışma ortamı (ör. CasaOS kurulu Raspberry Pi)
 
-Geliştirme ortamında backend'i `cd backend && go run ./cmd/pinakes`, frontend'i `cd web && npm run dev` ile çalıştırın. Vite `/api` isteklerini `:8080`'e yönlendirir.
+Derleme ve testler hızlı makinede, uygulama ise uzak makinede çalışır. Uzak makinede yalnız Docker gerekir.
+
+```sh
+make test-remote-db REMOTE=<ssh-host>  # Go testleri yerelde; Mongo uzakta (SSH tüneli)
+make deploy REMOTE=<ssh-host>          # arm64 derle, gönder, CasaOS uygulaması olarak kur (port 8080)
+make e2e-remote REMOTE=<ssh-host>      # geçici yığın uzakta (8081), Playwright yerelde
+```
+
+`deploy` uygulamayı `/var/lib/casaos/apps/pinakes` altına bir CasaOS uygulaması olarak kurar; veriler `/DATA/AppData/pinakes` altında tutulur. Yerelde Playwright'ın kendi tarayıcısı yoksa sistemdeki `chromium` kullanılır (`PINAKES_E2E_CHROMIUM`).
+
+Ne Docker ne Mongo olmadan hızlı geri bildirim için `make test-unit` kullanın (Mongo testleri atlanır).
 
 ## Yapılandırma
 

@@ -58,8 +58,10 @@ Pinakes, birden çok Google Drive hesabını tek bir şifreli depolama havuzu gi
 | Katman | Komut | Ne çalışır |
 |---|---|---|
 | Unit | `make test-unit` | Go testleri (Docker gerekmez; Mongo testleri atlanır) |
-| Integration | `make test` | Go testleri + gerçek Mongo replica set (Compose `test` profili, `PINAKES_REQUIRE_MONGO=1` atlamayı hataya çevirir) |
-| E2E | `make e2e` | Playwright, çalışan Compose yığınına karşı |
-| CI | `.github/workflows/ci.yml` | Yukarıdakilerin hepsi + OpenAPI lint |
+| Integration | `make test` | Container içinde: gofmt/vet, Go testleri + gerçek Mongo replica set (`PINAKES_REQUIRE_MONGO=1` atlamayı hataya çevirir), web lint/build, OpenAPI lint |
+| E2E | `make e2e` | Playwright container'ı, geçici `pinakes-e2e` yığınının `app` servisine karşı |
+| CI | `.github/workflows/ci.yml` | `make test` + `make e2e` |
+| Yerel + uzak DB | `make test-remote-db REMOTE=<host>` | Go testleri yerelde, Mongo uzak makinede (SSH tüneli) |
+| Uzak E2E | `make e2e-remote REMOTE=<host>` | Geçici yığın uzakta, Playwright yerelde |
 
 Testler varsayılan olarak Google'a hiç gitmez; Drive davranışı `FakeDrive` ile test edilir.

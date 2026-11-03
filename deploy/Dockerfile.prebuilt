@@ -1,0 +1,8 @@
+# Packages binaries built on the dev machine (`make build-arm64`), so a slow
+# target like a Raspberry Pi only copies files instead of compiling.
+FROM gcr.io/distroless/static-debian12:nonroot
+COPY build/pinakes /pinakes
+COPY web/dist /web
+ENV PINAKES_WEB_DIR=/web
+EXPOSE 8080
+ENTRYPOINT ["/pinakes"]

@@ -3,6 +3,7 @@ docs/
 
 # Build output
 /backend/bin/
+/build/
 /pinakes
 
 # Local env / secrets

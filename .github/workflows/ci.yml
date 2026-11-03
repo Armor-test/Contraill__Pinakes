@@ -4,55 +4,17 @@ on:
     branches: [main]
   pull_request:
 
+# Same entry points as local/remote runs: only Docker is needed.
 jobs:
-  backend:
+  test:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - name: Go tests (unit + Mongo integration)
-        run: docker compose --profile test run --rm test
-      - uses: actions/setup-go@v7
-        with:
-          go-version-file: backend/go.mod
-          cache-dependency-path: backend/go.sum
-      - name: Vet and format check
-        working-directory: backend
-        run: |
-          go vet ./...
-          test -z "$(gofmt -l .)"
-
-  web:
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: web
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24
-          cache: npm
-          cache-dependency-path: web/package-lock.json
-      - run: npm ci
-      - run: npm run lint
-      - run: npm run build
-      - name: Lint OpenAPI contract
-        run: npx --yes @redocly/cli@1 lint --skip-rule=operation-4xx-response --skip-rule=info-license ../backend/api/openapi.yaml
+      - run: make test
 
   e2e:
     runs-on: ubuntu-latest
-    needs: [backend, web]
+    needs: test
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24
-          cache: npm
-          cache-dependency-path: web/package-lock.json
-      - working-directory: web
-        run: |
-          npm ci
-          npx playwright install --with-deps chromium
       - run: make e2e
-      - if: failure()
-        run: docker compose -p pinakes-e2e logs

@@ -1,7 +1,8 @@
 services:
   mongo:
     image: mongo:8.0
-    command: ["--replSet", "rs0", "--bind_ip_all"]
+    # Small cache: metadata only, and the target is a shared Raspberry Pi.
+    command: ["--replSet", "rs0", "--bind_ip_all", "--wiredTigerCacheSizeGB", "0.25"]
     volumes:
       - mongo-data:/data/db
     # Not published to the host. Initiates the single-node replica set on first
@@ -20,6 +21,7 @@ services:
 
   app:
     build: .
+    image: ${PINAKES_IMAGE:-pinakes:local}
     environment:
       PINAKES_MONGO_URI: mongodb://mongo:27017/?replicaSet=rs0
       PINAKES_SETUP_TOKEN: ${PINAKES_SETUP_TOKEN:-}
@@ -36,6 +38,7 @@ services:
       mongo:
         condition: service_healthy
 
+  # Test-only services: everything runs in containers, the host needs only Docker.
   # `make test`: backend unit + integration tests against the real replica set.
   test:
     profiles: [test]
@@ -47,11 +50,46 @@ services:
     environment:
       PINAKES_TEST_MONGO_URI: mongodb://mongo:27017/?replicaSet=rs0
       PINAKES_REQUIRE_MONGO: "1"
-    command: ["go", "test", "-race", "-count=1", "./..."]
+    command: ["sh", "-c", "test -z \"$$(gofmt -l .)\" || { gofmt -l .; exit 1; }; go vet ./... && go test -race -count=1 ./..."]
     depends_on:
       mongo:
+        condition: service_healthy
+
+  web-test:
+    profiles: [test]
+    image: node:24-alpine
+    working_dir: /src/web
+    volumes:
+      - ./web:/src/web
+      - ./backend/api:/src/api:ro
+      - web-modules:/src/web/node_modules
+    # Build into /tmp so the bind mount does not get root-owned dist files.
+    command:
+      - sh
+      - -c
+      - >-
+        npm ci && npm run lint && npx tsc -b && npx vite build --outDir /tmp/dist &&
+        npx --yes @redocly/cli@1 lint --skip-rule=operation-4xx-response --skip-rule=info-license /src/api/openapi.yaml
+
+  # `make e2e`: Playwright against the app service of a throwaway stack.
+  e2e:
+    profiles: [e2e]
+    image: mcr.microsoft.com/playwright:v1.65.1-noble
+    working_dir: /src/web
+    volumes:
+      - ./web:/src/web
+      - e2e-modules:/src/web/node_modules
+    environment:
+      PINAKES_E2E_URL: http://app:8080
+      PINAKES_SETUP_TOKEN: ${PINAKES_SETUP_TOKEN:-}
+      CI: ${CI:-}
+    command: ["sh", "-c", "npm ci && npx playwright test --output /tmp/test-results"]
+    depends_on:
+      app:
         condition: service_healthy
 
 volumes:
   mongo-data:
   go-cache:
+  web-modules:
+  e2e-modules:

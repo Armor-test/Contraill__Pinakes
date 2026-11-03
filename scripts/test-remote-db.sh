@@ -1,0 +1,21 @@
+#!/bin/sh
+# Run Go tests on this machine against a throwaway MongoDB replica set on
+# another host (no local Docker/Mongo needed). The DB is reached over an SSH
+# tunnel; each test creates and drops its own database.
+# Usage: scripts/test-remote-db.sh <ssh-host> [go test flags]
+set -eu
+host=${1:?usage: $0 <ssh-host> [go test flags]}
+shift
+port=27018
+
+ssh "$host" "docker start pinakes-testdb >/dev/null 2>&1 || docker run -d --name pinakes-testdb --restart unless-stopped \
+    -p 127.0.0.1:$port:27017 mongo:8.0 --replSet rs0 --wiredTigerCacheSizeGB 0.25 >/dev/null
+  until docker exec pinakes-testdb mongosh --quiet --eval 'if (!db.hello().isWritablePrimary) { try { rs.initiate() } catch (e) {} quit(1) }' >/dev/null 2>&1; do sleep 1; done"
+
+sock=$(mktemp -u)
+ssh -M -S "$sock" -fN -o ExitOnForwardFailure=yes -L "$port:127.0.0.1:$port" "$host"
+trap 'ssh -S "$sock" -O exit "$host" 2>/dev/null' EXIT
+
+cd "$(dirname "$0")/../backend"
+PINAKES_TEST_MONGO_URI="mongodb://127.0.0.1:$port/?directConnection=true" PINAKES_REQUIRE_MONGO=1 \
+  go test -race -count=1 "$@" ./...

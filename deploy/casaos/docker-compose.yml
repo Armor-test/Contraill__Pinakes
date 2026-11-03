@@ -1,0 +1,67 @@
+# CasaOS app definition. Install with `make casaos` on the CasaOS host
+# (builds pinakes:local there; no registry needed).
+name: pinakes
+services:
+  mongo:
+    image: mongo:8.0
+    container_name: pinakes-mongo
+    command: ["--replSet", "rs0", "--bind_ip_all", "--wiredTigerCacheSizeGB", "0.25"]
+    restart: unless-stopped
+    volumes:
+      - type: bind
+        source: /DATA/AppData/pinakes/mongo
+        target: /data/db
+    healthcheck:
+      test:
+        - CMD
+        - mongosh
+        - --quiet
+        - --eval
+        - "if (!db.hello().isWritablePrimary) { try { rs.initiate({_id: 'rs0', members: [{_id: 0, host: 'mongo:27017'}]}) } catch (e) {} quit(1) }"
+      interval: 5s
+      timeout: 10s
+      retries: 30
+      start_period: 5s
+
+  pinakes:
+    image: pinakes:local
+    container_name: pinakes
+    restart: unless-stopped
+    environment:
+      PINAKES_MONGO_URI: mongodb://mongo:27017/?replicaSet=rs0
+      # Plain HTTP on LAN/Tailscale until TLS is set up (M4); browsers drop
+      # Secure cookies on http:// origins other than localhost.
+      PINAKES_COOKIE_SECURE: "false"
+    ports:
+      - target: 8080
+        published: "8080"
+        protocol: tcp
+    labels:
+      icon: http://__HOST__:8080/icon.svg
+    healthcheck:
+      test: ["CMD", "/pinakes", "healthcheck"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+    depends_on:
+      mongo:
+        condition: service_healthy
+
+x-casaos:
+  architectures: [arm64, amd64]
+  main: pinakes
+  author: Contraill
+  developer: Contraill
+  category: Cloud
+  port_map: "8080"
+  icon: http://__HOST__:8080/icon.svg # replaced with the host address by `make deploy`
+  scheme: http
+  index: /
+  title:
+    en_us: Pinakes
+  tagline:
+    en_us: Encrypted storage pool over Google Drive accounts
+    tr_tr: Google Drive hesapları üzerinde şifreli depolama havuzu
+  description:
+    en_us: Self-hosted, multi-user storage that pools several Google Drive accounts into one encrypted store. Early development build.
+    tr_tr: Birden çok Google Drive hesabını tek şifreli depolama havuzunda birleştiren, çok kullanıcılı, kendi sunucunda çalışan depolama. Erken geliştirme sürümü.

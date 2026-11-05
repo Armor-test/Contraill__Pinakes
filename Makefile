@@ -36,16 +36,20 @@ test-remote-db: need-remote ## Local Go tests, Mongo on $(REMOTE) via SSH tunnel
 build-arm64:   ## Cross-compile the backend and build the SPA locally
 	cd backend && CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o ../build/pinakes ./cmd/pinakes
 	cd web && npm run build
+	mkdir -p build/data
 
 # Ships prebuilt files and builds the tiny runtime image pinakes:local on $(REMOTE).
 ship: need-remote build-arm64
-	rsync -az --delete --relative build/pinakes web/dist deploy compose.yaml $(REMOTE):$(REMOTE_DIR)/
+	rsync -az --delete --relative build/pinakes build/data web/dist deploy compose.yaml $(REMOTE):$(REMOTE_DIR)/
 	ssh $(REMOTE) 'cd $(REMOTE_DIR) && docker build -q -t pinakes:local -f deploy/Dockerfile.prebuilt . >/dev/null'
 
+SECRETS ?= $(HOME)/.config/pinakes/google-oauth.env
 deploy: ship   ## Install/update the CasaOS app on $(REMOTE) (port 8080)
+	@if [ -f "$(SECRETS)" ]; then ssh $(REMOTE) 'sudo install -D -m 0600 /dev/stdin /DATA/AppData/pinakes/secrets.env' < "$(SECRETS)"; fi
 	ssh $(REMOTE) 'sed "s/__HOST__/$(REMOTE_HOST)/g" $(REMOTE_DIR)/deploy/casaos/docker-compose.yml | \
 	  sudo install -D -m 0644 /dev/stdin /var/lib/casaos/apps/pinakes/docker-compose.yml && \
-	  sudo mkdir -p /DATA/AppData/pinakes/mongo && \
+	  sudo mkdir -p /DATA/AppData/pinakes/mongo /DATA/AppData/pinakes/data && \
+	  sudo chown 65532:65532 /DATA/AppData/pinakes/data && sudo chmod 700 /DATA/AppData/pinakes/data && \
 	  sudo docker compose -p pinakes -f /var/lib/casaos/apps/pinakes/docker-compose.yml up -d --wait'
 
 E2E_REMOTE = cd $(REMOTE_DIR) && PINAKES_SETUP_TOKEN=e2e-setup-token PINAKES_COOKIE_SECURE=false PINAKES_PORT=8081 docker compose -p pinakes-e2e

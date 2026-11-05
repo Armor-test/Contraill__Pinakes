@@ -2,17 +2,27 @@ package api
 
 import (
 	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
+	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 
 	"github.com/Contraill/Pinakes/backend/internal/config"
+	"github.com/Contraill/Pinakes/backend/internal/drive"
+	"github.com/Contraill/Pinakes/backend/internal/keys"
+	"github.com/Contraill/Pinakes/backend/internal/storage"
 	"github.com/Contraill/Pinakes/backend/internal/store"
 	"github.com/Contraill/Pinakes/backend/internal/store/storetest"
+	"go.mongodb.org/mongo-driver/v2/bson"
 )
 
 const setupToken = "test-setup-token"
@@ -24,7 +34,20 @@ type env struct {
 }
 
 func newEnv(t *testing.T) *env {
-	s := New(config.Config{DefaultQuota: 1000}, storetest.New(t), setupToken)
+	st := storetest.New(t)
+	s := New(config.Config{DefaultQuota: 1 << 30}, st, setupToken)
+	master, _, err := keys.LoadOrCreate(filepath.Join(t.TempDir(), "master.key"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	acc := &store.DriveAccount{ID: bson.NewObjectID(), Email: "fake@example.com", Status: store.DriveActive}
+	if err := st.CreateDrive(context.Background(), acc); err != nil {
+		t.Fatal(err)
+	}
+	s.Keys = master
+	s.Engine = &storage.Engine{Store: st, Keys: master, Drives: &storage.StaticPool{
+		IDs: []bson.ObjectID{acc.ID}, Providers: map[bson.ObjectID]drive.Provider{acc.ID: drive.NewFakeDrive(0)},
+	}}
 	srv := httptest.NewServer(s.Handler())
 	t.Cleanup(srv.Close)
 	return &env{t: t, srv: srv, api: s}
@@ -138,7 +161,7 @@ func TestRegistrationClosedByDefault(t *testing.T) {
 	e.client().must(403, "POST", "/api/v1/auth/register", creds("alice"))
 	owner.must(200, "PATCH", "/api/v1/admin/settings", map[string]bool{"registrationOpen": true})
 	u := e.client().must(201, "POST", "/api/v1/auth/register", creds("alice"))
-	if u["role"] != "USER" || u["quotaBytes"] != float64(1000) || u["passwordHash"] != nil {
+	if u["role"] != "USER" || u["quotaBytes"] != float64(1<<30) || u["passwordHash"] != nil {
 		t.Fatalf("registered user = %v", u)
 	}
 	owner.must(200, "PATCH", "/api/v1/admin/settings", map[string]bool{"registrationOpen": false})
@@ -175,7 +198,7 @@ func TestUserCannotUseAdminAPIs(t *testing.T) {
 	alice.must(403, "PATCH", "/api/v1/admin/users/"+aliceID, map[string]int64{"quotaBytes": 1 << 40})
 	alice.must(403, "GET", "/api/v1/admin/users", nil)
 	alice.must(403, "PATCH", "/api/v1/admin/settings", map[string]bool{"registrationOpen": true})
-	if me := alice.must(200, "GET", "/api/v1/auth/me", nil); me["quotaBytes"] != float64(1000) {
+	if me := alice.must(200, "GET", "/api/v1/auth/me", nil); me["quotaBytes"] != float64(1<<30) {
 		t.Fatalf("quota changed: %v", me)
 	}
 	owner.must(200, "PATCH", "/api/v1/admin/users/"+aliceID, map[string]int64{"quotaBytes": 5000})
@@ -222,5 +245,117 @@ func TestStoreUserNeverLeaksHash(t *testing.T) {
 	b, _ := json.Marshal(store.User{PasswordHash: "secret-hash"})
 	if bytes.Contains(b, []byte("secret-hash")) {
 		t.Fatal("password hash serialized")
+	}
+}
+
+// raw sends a request with a raw body and headers, returning status and body.
+func (c *client) raw(method, path string, body []byte, hdr map[string]string) (int, []byte) {
+	c.e.t.Helper()
+	req, _ := http.NewRequest(method, c.e.srv.URL+path, bytes.NewReader(body))
+	for k, v := range hdr {
+		req.Header.Set(k, v)
+	}
+	res, err := c.http.Do(req)
+	if err != nil {
+		c.e.t.Fatal(err)
+	}
+	defer res.Body.Close()
+	b, _ := io.ReadAll(res.Body)
+	return res.StatusCode, b
+}
+
+func sha(b []byte) string {
+	h := sha256.Sum256(b)
+	return hex.EncodeToString(h[:])
+}
+
+func TestUploadDownloadDeleteOverHTTP(t *testing.T) {
+	e := newEnv(t)
+	owner := e.owner()
+	alice, _ := e.user(owner, "alice")
+	bob, _ := e.user(owner, "bob")
+	data := []byte(strings.Repeat("pinakes ", 5000))
+
+	up := alice.must(201, "POST", "/api/v1/uploads", map[string]any{"name": "notes.txt", "size": len(data)})
+	id := up["id"].(string)
+	chunkPath := "/api/v1/uploads/" + id + "/chunks/0"
+
+	if code, _ := alice.raw("PUT", chunkPath, data, nil); code != 400 {
+		t.Fatalf("missing checksum: %d", code)
+	}
+	if code, _ := bob.raw("PUT", chunkPath, data, map[string]string{"X-Chunk-SHA256": sha(data)}); code != 404 {
+		t.Fatalf("bob wrote into alice's upload: %d", code)
+	}
+	if code, b := alice.raw("PUT", chunkPath, data, map[string]string{"X-Chunk-SHA256": sha(data)}); code != 204 {
+		t.Fatalf("put chunk: %d %s", code, b)
+	}
+	if st := alice.must(200, "GET", "/api/v1/uploads/"+id, nil); len(st["receivedChunks"].([]any)) != 1 {
+		t.Fatalf("upload state = %v", st)
+	}
+	f := alice.must(200, "POST", "/api/v1/uploads/"+id+"/complete", nil)
+	if f["kind"] != "file" || f["manifest"] != nil {
+		t.Fatalf("completed entry = %v (manifest must not leak)", f)
+	}
+
+	code, got := alice.raw("GET", "/api/v1/files/"+id+"/content", nil, nil)
+	if code != 200 || !bytes.Equal(got, data) {
+		t.Fatalf("download: %d, %d bytes", code, len(got))
+	}
+	if code, _ := bob.raw("GET", "/api/v1/files/"+id+"/content", nil, nil); code != 404 {
+		t.Fatalf("bob downloaded alice's file: %d", code)
+	}
+	if me := alice.must(200, "GET", "/api/v1/auth/me", nil); me["usedBytes"] != float64(len(data)) {
+		t.Fatalf("used = %v", me["usedBytes"])
+	}
+
+	alice.must(204, "DELETE", "/api/v1/files/"+id, nil)
+	if code, _ := alice.raw("GET", "/api/v1/files/"+id+"/content", nil, nil); code != 404 {
+		t.Fatalf("deleted file still downloadable: %d", code)
+	}
+	if me := alice.must(200, "GET", "/api/v1/auth/me", nil); me["usedBytes"] != float64(0) {
+		t.Fatalf("quota not freed: %v", me["usedBytes"])
+	}
+	// The name is free again after deletion.
+	alice.must(201, "POST", "/api/v1/uploads", map[string]any{"name": "notes.txt", "size": 0})
+}
+
+func TestEmptyFileAndAbort(t *testing.T) {
+	e := newEnv(t)
+	owner := e.owner()
+	up := owner.must(201, "POST", "/api/v1/uploads", map[string]any{"name": "empty", "size": 0})
+	owner.must(200, "POST", "/api/v1/uploads/"+up["id"].(string)+"/complete", nil)
+	if code, b := owner.raw("GET", "/api/v1/files/"+up["id"].(string)+"/content", nil, nil); code != 200 || len(b) != 0 {
+		t.Fatalf("empty download: %d %d", code, len(b))
+	}
+
+	big := owner.must(201, "POST", "/api/v1/uploads", map[string]any{"name": "big", "size": 1 << 20})
+	if me := owner.must(200, "GET", "/api/v1/auth/me", nil); me["reservedBytes"] != float64(1<<20) {
+		t.Fatalf("not reserved: %v", me)
+	}
+	owner.must(409, "POST", "/api/v1/uploads/"+big["id"].(string)+"/complete", nil)
+	owner.must(204, "DELETE", "/api/v1/uploads/"+big["id"].(string), nil)
+	if me := owner.must(200, "GET", "/api/v1/auth/me", nil); me["reservedBytes"] != float64(0) {
+		t.Fatalf("reservation not released: %v", me)
+	}
+}
+
+func TestRecoveryExport(t *testing.T) {
+	e := newEnv(t)
+	owner := e.owner()
+	alice, _ := e.user(owner, "alice")
+	alice.must(403, "POST", "/api/v1/admin/recovery-export", map[string]string{"password": "long enough password"})
+	owner.must(401, "POST", "/api/v1/admin/recovery-export", map[string]string{"password": "wrong password!"})
+	b := owner.must(200, "POST", "/api/v1/admin/recovery-export", map[string]string{"password": "long enough password"})
+	if b["masterKey"] != e.api.Keys.Export() || b["format"] != "pinakes-recovery/v1" || len(b["drives"].([]any)) != 1 {
+		t.Fatalf("bundle = %v", b)
+	}
+}
+
+func TestDriveConnectNeedsOAuthConfig(t *testing.T) {
+	e := newEnv(t)
+	owner := e.owner()
+	owner.must(501, "POST", "/api/v1/admin/drives/connect", nil)
+	if code, _ := owner.raw("GET", "/api/v1/admin/drives", nil, nil); code != 200 {
+		t.Fatalf("list drives: %d", code)
 	}
 }

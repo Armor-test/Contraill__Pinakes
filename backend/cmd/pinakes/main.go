@@ -3,10 +3,12 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
@@ -14,6 +16,9 @@ import (
 	"github.com/Contraill/Pinakes/backend/internal/api"
 	"github.com/Contraill/Pinakes/backend/internal/auth"
 	"github.com/Contraill/Pinakes/backend/internal/config"
+	"github.com/Contraill/Pinakes/backend/internal/drive"
+	"github.com/Contraill/Pinakes/backend/internal/keys"
+	"github.com/Contraill/Pinakes/backend/internal/storage"
 	"github.com/Contraill/Pinakes/backend/internal/store"
 )
 
@@ -70,9 +75,34 @@ func run() error {
 		slog.Warn("no owner yet: open the web UI and use this setup token", "setup_token", setupToken)
 	}
 
+	keyPath := filepath.Join(cfg.DataDir, "master.key")
+	master, created, err := keys.LoadOrCreate(keyPath)
+	if err != nil {
+		return fmt.Errorf("master key: %w", err)
+	}
+	if created {
+		slog.Warn("created a new master key; without it stored files cannot be decrypted. Download a recovery bundle (Settings) and keep it offline", "path", keyPath)
+	}
+	if err := st.EnsureKeyCheck(connectCtx, master.Check()); err != nil {
+		return fmt.Errorf("%w (%s)", err, keyPath)
+	}
+
+	a := api.New(cfg, st, setupToken)
+	a.Keys = master
+	var drives storage.Providers = &storage.StaticPool{}
+	if cfg.GoogleID != "" && cfg.GoogleSecret != "" {
+		a.OAuth = drive.OAuthConfig(cfg.GoogleID, cfg.GoogleSecret, cfg.PublicURL+"/api/v1/drive/callback")
+		a.Pool = &storage.GooglePool{Store: st, Keys: master, OAuth: a.OAuth}
+		drives = a.Pool
+	} else {
+		slog.Warn("PINAKES_GOOGLE_CLIENT_ID/SECRET not set: Drive accounts cannot be connected")
+	}
+	a.Engine = &storage.Engine{Store: st, Keys: master, Drives: drives}
+	go a.Engine.RunGC(ctx, 5*time.Minute)
+
 	srv := &http.Server{
 		Addr:              cfg.Addr,
-		Handler:           api.New(cfg, st, setupToken).Handler(),
+		Handler:           a.Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 	errc := make(chan error, 1)

@@ -35,6 +35,7 @@ type Entry struct {
 	// with DeleteOne({childCount: 0}) cannot race with a concurrent create.
 	ChildCount int64     `bson:"childCount" json:"-"`
 	CreatedAt  time.Time `bson:"createdAt" json:"createdAt"`
+	Manifest   *Manifest `bson:"manifest,omitempty" json:"-"` // files only
 }
 
 func (s *Store) entries() *mongo.Collection { return s.DB.Collection("entries") }
@@ -91,15 +92,14 @@ func (s *Store) ListEntries(ctx context.Context, owner bson.ObjectID, parent *bs
 	return out, cur.All(ctx, &out)
 }
 
-// DeleteEntry removes an empty folder. File deletion (tombstone + chunk GC)
-// arrives with the storage engine in M2.
+// DeleteEntry removes an empty folder, or tombstones a file.
 func (s *Store) DeleteEntry(ctx context.Context, owner, id bson.ObjectID) error {
 	e, err := s.Entry(ctx, owner, id)
 	if err != nil {
 		return err
 	}
-	if e.Kind != KindFolder {
-		return errors.ErrUnsupported
+	if e.Kind == KindFile {
+		return s.TombstoneFile(ctx, owner, id)
 	}
 	res, err := s.entries().DeleteOne(ctx, bson.M{"_id": id, "ownerId": owner, "childCount": 0})
 	if err != nil {

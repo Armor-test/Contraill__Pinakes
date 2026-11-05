@@ -1,0 +1,186 @@
+package api
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"net/http"
+	"time"
+
+	"github.com/Contraill/Pinakes/backend/internal/auth"
+	"github.com/Contraill/Pinakes/backend/internal/drive"
+	"github.com/Contraill/Pinakes/backend/internal/store"
+	"go.mongodb.org/mongo-driver/v2/bson"
+	"golang.org/x/oauth2"
+)
+
+const oauthStateCookie = "pinakes_oauth_state"
+
+func (s *Server) driveConfigured(w http.ResponseWriter) bool {
+	if s.OAuth == nil || s.Pool == nil {
+		writeError(w, http.StatusNotImplemented, "drive_not_configured")
+		return false
+	}
+	return true
+}
+
+func (s *Server) listDrives(w http.ResponseWriter, r *http.Request, _ *store.User) {
+	accs, err := s.Store.ListDrives(r.Context())
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	// Refresh stale quota figures; a failing account keeps its last known values.
+	for i := range accs {
+		a := &accs[i]
+		if s.Pool == nil || a.Status != store.DriveActive || time.Since(a.QuotaCheckedAt) < 5*time.Minute {
+			continue
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+		if prov, err := s.Pool.Get(ctx, a.ID); err == nil {
+			if q, err := prov.Quota(ctx); err == nil {
+				a.QuotaLimit, a.QuotaUsage, a.QuotaCheckedAt = q.Limit, q.Usage, time.Now().UTC()
+				_ = s.Store.SetDriveQuota(ctx, a.ID, q.Limit, q.Usage)
+			} else if errors.Is(err, drive.ErrAuth) {
+				a.Status = store.DriveAuthRequired
+				_ = s.Store.SetDriveStatus(ctx, a.ID, a.Status)
+			}
+		}
+		cancel()
+	}
+	writeJSON(w, http.StatusOK, accs)
+}
+
+// connectDrive starts Google's consent flow; the browser comes back to driveCallback.
+func (s *Server) connectDrive(w http.ResponseWriter, r *http.Request, _ *store.User) {
+	if !s.driveConfigured(w) {
+		return
+	}
+	state := auth.NewToken()
+	http.SetCookie(w, &http.Cookie{
+		Name: oauthStateCookie, Value: state, Path: "/api/v1/drive/callback", MaxAge: 600,
+		HttpOnly: true, Secure: s.Config.CookieSecure, SameSite: http.SameSiteLaxMode,
+	})
+	// prompt=consent guarantees a refresh token even when reconnecting.
+	url := s.OAuth.AuthCodeURL(state, oauth2.AccessTypeOffline, oauth2.ApprovalForce)
+	writeJSON(w, http.StatusOK, map[string]string{"url": url})
+}
+
+func (s *Server) driveCallback(w http.ResponseWriter, r *http.Request, _ *store.User) {
+	if !s.driveConfigured(w) {
+		return
+	}
+	c, err := r.Cookie(oauthStateCookie)
+	if err != nil || !auth.ConstantTimeEqual(c.Value, r.URL.Query().Get("state")) {
+		writeError(w, http.StatusBadRequest, "invalid_oauth_state")
+		return
+	}
+	http.SetCookie(w, &http.Cookie{Name: oauthStateCookie, Path: "/api/v1/drive/callback", MaxAge: -1})
+	if r.URL.Query().Get("error") != "" {
+		http.Redirect(w, r, "/?drive=denied", http.StatusSeeOther)
+		return
+	}
+	ctx := r.Context()
+	tok, err := s.OAuth.Exchange(ctx, r.URL.Query().Get("code"))
+	if err != nil {
+		slog.WarnContext(ctx, "drive oauth exchange failed", "error", err)
+		http.Redirect(w, r, "/?drive=failed", http.StatusSeeOther)
+		return
+	}
+	if tok.RefreshToken == "" {
+		http.Redirect(w, r, "/?drive=failed", http.StatusSeeOther)
+		return
+	}
+	email, err := drive.AccountEmail(ctx, s.OAuth, tok)
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	acc, err := s.Store.DriveByEmail(ctx, email)
+	switch {
+	case err == nil: // reconnect: keep the folder and data, replace the token
+		err = s.Store.SetDriveToken(ctx, acc.ID, s.Pool.SealToken(acc.ID, tok), store.DriveActive)
+		s.Pool.Forget(acc.ID)
+	case errors.Is(err, store.ErrNotFound):
+		var folder string
+		if folder, err = drive.CreateFolder(ctx, s.OAuth, tok); err == nil {
+			acc = &store.DriveAccount{ID: bson.NewObjectID(), Email: email, FolderID: folder, Status: store.DriveActive}
+			acc.Token = s.Pool.SealToken(acc.ID, tok)
+			err = s.Store.CreateDrive(ctx, acc)
+		}
+	}
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	http.Redirect(w, r, "/?drive=connected", http.StatusSeeOther)
+}
+
+// removeDrive disconnects an account that holds no Pinakes data: deletes the
+// record, removes the empty Pinakes folder and revokes the token at Google.
+func (s *Server) removeDrive(w http.ResponseWriter, r *http.Request, _ *store.User) {
+	id, ok := pathID(w, r, "driveId")
+	if !ok {
+		return
+	}
+	acc, err := s.Store.Drive(r.Context(), id)
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	var prov drive.Provider
+	if s.Pool != nil {
+		prov, _ = s.Pool.Get(r.Context(), id) // before deleting: needs the stored token
+	}
+	if err := s.Store.DeleteDrive(r.Context(), id); err != nil {
+		fail(w, r, err)
+		return
+	}
+	if s.Pool != nil {
+		s.Pool.Forget(id)
+		ctx := context.WithoutCancel(r.Context())
+		if prov != nil {
+			if err := prov.Delete(ctx, acc.FolderID); err != nil && !errors.Is(err, drive.ErrNotFound) {
+				slog.WarnContext(ctx, "could not delete Pinakes folder", "drive", id.Hex(), "error", err)
+			}
+		}
+		if tok, err := s.Pool.OpenToken(acc); err == nil {
+			if err := drive.Revoke(ctx, tok); err != nil {
+				slog.WarnContext(ctx, "token revoke failed", "drive", id.Hex(), "error", err)
+			}
+		}
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// recoveryExport returns what is needed to rebuild the file index and decrypt
+// data after losing the server: the master key, Drive accounts (tokens stay
+// sealed by that key) and every file manifest. Requires the owner's password.
+func (s *Server) recoveryExport(w http.ResponseWriter, r *http.Request, owner *store.User) {
+	var body struct {
+		Password string `json:"password"`
+	}
+	if !readJSON(w, r, &body) {
+		return
+	}
+	if !s.limiter.Allow("export-user:" + owner.ID.Hex()) {
+		writeError(w, http.StatusTooManyRequests, "rate_limited")
+		return
+	}
+	if ok, err := auth.VerifyPassword(body.Password, owner.PasswordHash); err != nil || !ok {
+		writeError(w, http.StatusUnauthorized, "invalid_credentials")
+		return
+	}
+	bundle, err := s.Store.ExportMetadata(r.Context())
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	bundle["format"] = "pinakes-recovery/v1"
+	bundle["createdAt"] = time.Now().UTC()
+	bundle["masterKey"] = s.Keys.Export()
+	bundle["keyCheck"] = s.Keys.Check()
+	slog.WarnContext(r.Context(), "recovery bundle exported", "by", owner.Username)
+	w.Header().Set("Content-Disposition", `attachment; filename="pinakes-recovery-`+time.Now().UTC().Format("20060102-150405")+`.json"`)
+	writeJSON(w, http.StatusOK, bundle)
+}

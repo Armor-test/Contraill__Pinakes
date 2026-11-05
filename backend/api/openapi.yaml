@@ -208,7 +208,7 @@ paths:
   /api/v1/files/{fileId}:
     delete:
       operationId: deleteFile
-      summary: Delete an empty folder (file deletion arrives in M2)
+      summary: Delete an empty folder or a file (files are tombstoned; chunks are garbage collected)
       parameters:
         - { name: fileId, in: path, required: true, schema: { type: string } }
       responses:
@@ -220,19 +220,15 @@ paths:
     get:
       operationId: downloadFile
       summary: Download file content
-      x-milestone: M2
       parameters:
         - { name: fileId, in: path, required: true, schema: { type: string } }
-        - { name: Range, in: header, schema: { type: string } }
       responses:
-        "200": { description: Full plaintext stream, content: { application/octet-stream: {} } }
-        "206": { description: Partial content (M3), content: { application/octet-stream: {} } }
+        "200": { description: "Full plaintext stream; Range support arrives in M3", content: { application/octet-stream: {} } }
         "404": { $ref: "#/components/responses/Error" }
 
   /api/v1/uploads:
     post:
       operationId: createUpload
-      x-milestone: M2
       summary: Reserve quota and open an upload session
       requestBody:
         required: true
@@ -251,12 +247,20 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Upload" }
+        "404": { $ref: "#/components/responses/Error" }
         "413": { $ref: "#/components/responses/Error" }
 
   /api/v1/uploads/{uploadId}:
+    delete:
+      operationId: abortUpload
+      summary: Abort an upload; releases the reserved quota and garbage collects its chunks
+      parameters:
+        - { name: uploadId, in: path, required: true, schema: { type: string } }
+      responses:
+        "204": { description: Aborted }
+        "404": { $ref: "#/components/responses/Error" }
     get:
       operationId: getUpload
-      x-milestone: M2
       summary: Session state, used by clients to resume
       parameters:
         - { name: uploadId, in: path, required: true, schema: { type: string } }
@@ -271,7 +275,6 @@ paths:
   /api/v1/uploads/{uploadId}/chunks/{index}:
     put:
       operationId: putChunk
-      x-milestone: M2
       summary: Upload one logical chunk (<= chunkSize bytes); idempotent per index
       parameters:
         - { name: uploadId, in: path, required: true, schema: { type: string } }
@@ -285,11 +288,13 @@ paths:
         "204": { description: Chunk stored and verified }
         "400": { $ref: "#/components/responses/Error" }
         "409": { $ref: "#/components/responses/Error" }
+        "411": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
 
   /api/v1/uploads/{uploadId}/complete:
     post:
       operationId: completeUpload
-      x-milestone: M2
       summary: Verify every chunk and commit the manifest (file becomes COMPLETE)
       parameters:
         - { name: uploadId, in: path, required: true, schema: { type: string } }
@@ -300,6 +305,81 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Entry" }
         "409": { $ref: "#/components/responses/Error" }
+
+  /api/v1/admin/drives:
+    get:
+      operationId: listDrives
+      summary: Connected Google Drive accounts with cached quota (Owner)
+      responses:
+        "200":
+          description: Accounts
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/DriveAccount" }
+        "403": { $ref: "#/components/responses/Error" }
+
+  /api/v1/admin/drives/connect:
+    post:
+      operationId: connectDrive
+      summary: Start Google OAuth (drive.file); returns the consent URL (Owner)
+      responses:
+        "200":
+          description: Consent URL
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [url]
+                properties:
+                  url: { type: string }
+        "501": { $ref: "#/components/responses/Error" }
+
+  /api/v1/admin/drives/{driveId}:
+    delete:
+      operationId: removeDrive
+      summary: Disconnect an account that holds no Pinakes data; revokes its token (Owner)
+      parameters:
+        - { name: driveId, in: path, required: true, schema: { type: string } }
+      responses:
+        "204": { description: Disconnected }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+
+  /api/v1/drive/callback:
+    get:
+      operationId: driveCallback
+      summary: OAuth redirect target; stores the account and redirects to the web UI
+      parameters:
+        - { name: state, in: query, required: true, schema: { type: string } }
+        - { name: code, in: query, schema: { type: string } }
+        - { name: error, in: query, schema: { type: string } }
+      responses:
+        "303": { description: "Back to the web UI with ?drive=connected|denied|failed" }
+        "400": { $ref: "#/components/responses/Error" }
+
+  /api/v1/admin/recovery-export:
+    post:
+      operationId: recoveryExport
+      summary: Download the recovery bundle (master key + metadata); requires the Owner password
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [password]
+              properties:
+                password: { type: string, format: password }
+      responses:
+        "200":
+          description: Recovery bundle (highly sensitive)
+          content:
+            application/json:
+              schema: { type: object }
+        "401": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
 
 components:
   securitySchemes:
@@ -370,11 +450,27 @@ components:
         size: { type: integer, format: int64 }
         createdAt: { type: string, format: date-time }
         parentId: { type: [string, "null"] }
-    Upload:
+    DriveAccount:
       type: object
-      required: [id, status, chunkSize, receivedChunks]
+      required: [id, email, status]
       properties:
         id: { type: string }
-        status: { type: string, enum: [OPEN, COMPLETE, ABORTED] }
+        email: { type: string }
+        status: { type: string, enum: [ACTIVE, AUTH_REQUIRED, DISABLED] }
+        objects: { type: integer, description: Pinakes chunk objects on this account }
+        storedBytes: { type: integer, format: int64, description: Bytes Pinakes stores on this account }
+        quotaLimit: { type: integer, format: int64, description: "Google total, 0 = unlimited/unknown" }
+        quotaUsage: { type: integer, format: int64, description: "Everything on the account, not only Pinakes" }
+        quotaCheckedAt: { type: string, format: date-time }
+        createdAt: { type: string, format: date-time }
+    Upload:
+      type: object
+      required: [id, status, chunkSize, chunkCount, receivedChunks]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        size: { type: integer, format: int64 }
+        chunkCount: { type: integer }
+        status: { type: string, enum: [OPEN] }
         chunkSize: { type: integer, description: Logical chunk size in bytes (64 MiB) }
         receivedChunks: { type: array, items: { type: integer } }

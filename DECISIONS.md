@@ -56,3 +56,28 @@ Range/segment okuma ve resumable upload ihtiyaç doğunca (M2/M3) arayüze eklen
 - **Sahiplik.** Her entry sorgusu `ownerId` ile filtrelenir; başka kullanıcıya ait bir ID her zaman 404 döner. **Owner rolü başka kullanıcıların dosyalarına erişim vermez.**
 - **Kota.** Tek belge üzerinde koşullu `$inc` ile yapılır: `used + reserved + n <= quota` sağlanmıyorsa güncelleme eşleşmez ve istek reddedilir. Transaction gerekmez ve paralel isteklerde aşım imkânsızdır. Kota mantıksal bir limittir; fiziksel kapasite rezervasyonu M3'te ayrıca yapılacak.
 - **Klasör silme yarışı.** Üst klasörde `childCount` tutulur. Alt öğe eklenmeden önce sayaç artırılır, silme ise `DeleteOne({childCount: 0})` ile yapılır.
+
+## D-007 — Depolama formatı v1 ve anahtar hiyerarşisi (2026-11-05)
+
+**Chunk nesnesi** (`backend/internal/format`): `header(16) = "PNK1" | version | 3 B reserved | 8 B salt`, ardından en fazla 1 MiB'lık AES-256-GCM segmentleri gelir (her biri `ciphertext || 16 B tag`).
+
+- Bir dosya 64 MiB'lık logical chunk'lara bölünür. Her chunk Drive'da tek bir nesnedir; boyutu `16 + n + 16·⌈n/1MiB⌉`.
+- Nonce `salt(8) || segment index(4)` olarak kurulur. Salt her chunk yüklemesinde rastgele seçildiği için aynı chunk farklı içerikle yeniden denense bile nonce tekrar etmez.
+- Her segmentin AAD'si `version | file ID | chunk index | segment index | final flag` alanlarından oluşur. Bu sayede segment sıralaması değiştirilirse, segment başka bir chunk'a ya da dosyaya taşınırsa veya chunk segment sınırından kesilirse tespit edilir (testlerde kanıtlandı).
+- Boş dosya hiç chunk içermez.
+
+**Anahtarlar** (`backend/internal/keys`): `PINAKES_DATA_DIR/master.key` dosyası ilk açılışta 0600 izniyle oluşturulur. Master key hiçbir veriyi doğrudan şifrelemez; HKDF-SHA256 ile her amaç için ayrı bir anahtar türetilir:
+
+| Amaç | Ne şifrelenir | AAD |
+|---|---|---|
+| `pinakes/dek-wrap/v1` | Dosya başına rastgele DEK | file ID |
+| `pinakes/oauth-token/v1` | Google OAuth token (JSON) | drive account ID |
+| `pinakes/credential-vault/v1` | (M3) Drive giriş bilgileri | drive account ID |
+
+Master key'in HMAC parmak izi DB'de saklanır. Sunucu farklı bir anahtarla başlatılırsa açılmayı reddeder, böylece iki anahtarla yazılmış karışık veri oluşamaz.
+
+**Bütünlük.** Chunk'ın düz metninin SHA-256'sını istemci gönderir (`X-Chunk-SHA256`). Sunucu şifrelerken aynı akışta hash'i hesaplar ve uyuşmazsa Drive nesnesini siler. Manifest her chunk'ın hash'ini tutar; indirirken AEAD doğrulamasına ek olarak bu hash de kontrol edilir. Dosya ancak bütün chunk'lar kayıtlıysa COMPLETE olur (transaction içinde: entry + manifest + kota commit + session silme).
+
+**Silme ve GC.** Dosya silindiğinde tombstone yazılır ve chunk'ları `garbage` kuyruğuna alınır; upload iptali ve süresi geçen upload'lar da aynı kuyruğu kullanır. GC kuyruğu idempotent biçimde boşaltır: Drive'da bulunamayan nesne silinmiş sayılır, başarısız silmeler sonraki turda yeniden denenir.
+
+**Bilinen sınır.** Drive'a yüklenen ama DB kaydı oluşmadan süreç çökerse nesne yetim kalır. Bunu M4'teki orphan taraması (Drive klasörü ile DB'nin karşılaştırılması) temizleyecek.

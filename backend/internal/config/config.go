@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"strconv"
+	"strings"
 )
 
 type Config struct {
@@ -15,6 +16,11 @@ type Config struct {
 	CookieSecure   bool   // false only for plain-HTTP LAN access without TLS
 	ClientIPHeader string // e.g. CF-Connecting-IP when behind a trusted proxy
 	DefaultQuota   int64  // bytes for newly registered users
+
+	DataDir      string // persistent app data (master key)
+	PublicURL    string // base URL browsers use; the OAuth redirect is derived from it
+	GoogleID     string
+	GoogleSecret string
 }
 
 func FromEnv() Config {
@@ -27,6 +33,10 @@ func FromEnv() Config {
 		CookieSecure:   env("PINAKES_COOKIE_SECURE", "true") != "false",
 		ClientIPHeader: os.Getenv("PINAKES_CLIENT_IP_HEADER"),
 		DefaultQuota:   envInt("PINAKES_DEFAULT_QUOTA_BYTES", 5<<30),
+		DataDir:        env("PINAKES_DATA_DIR", "/data"),
+		PublicURL:      strings.TrimSuffix(env("PINAKES_PUBLIC_URL", "http://localhost:8080"), "/"),
+		GoogleID:       os.Getenv("PINAKES_GOOGLE_CLIENT_ID"),
+		GoogleSecret:   os.Getenv("PINAKES_GOOGLE_CLIENT_SECRET"),
 	}
 }
 

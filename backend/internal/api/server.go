@@ -14,12 +14,20 @@ import (
 
 	"github.com/Contraill/Pinakes/backend/internal/auth"
 	"github.com/Contraill/Pinakes/backend/internal/config"
+	"github.com/Contraill/Pinakes/backend/internal/drive"
+	"github.com/Contraill/Pinakes/backend/internal/keys"
+	"github.com/Contraill/Pinakes/backend/internal/storage"
 	"github.com/Contraill/Pinakes/backend/internal/store"
+	"golang.org/x/oauth2"
 )
 
 type Server struct {
 	Store  *store.Store
 	Config config.Config
+	Keys   *keys.Master
+	Engine *storage.Engine
+	Pool   *storage.GooglePool // nil when Google OAuth is not configured
+	OAuth  *oauth2.Config
 	// SetupToken authorizes creating the first Owner; empty once an owner exists.
 	SetupToken string
 	limiter    *auth.Limiter
@@ -49,6 +57,19 @@ func (s *Server) Routes() map[string]http.HandlerFunc {
 		"GET /api/v1/files":                  s.withUser(s.listFiles),
 		"POST /api/v1/folders":               s.withUser(s.createFolder),
 		"DELETE /api/v1/files/{fileId}":      s.withUser(s.deleteFile),
+		"GET /api/v1/files/{fileId}/content": s.withUser(s.downloadFile),
+
+		"POST /api/v1/uploads":                          s.withUser(s.createUpload),
+		"GET /api/v1/uploads/{uploadId}":                s.withUser(s.getUpload),
+		"DELETE /api/v1/uploads/{uploadId}":             s.withUser(s.abortUpload),
+		"PUT /api/v1/uploads/{uploadId}/chunks/{index}": s.withUser(s.putChunk),
+		"POST /api/v1/uploads/{uploadId}/complete":      s.withUser(s.completeUpload),
+
+		"GET /api/v1/admin/drives":              s.ownerOnly(s.listDrives),
+		"POST /api/v1/admin/drives/connect":     s.ownerOnly(s.connectDrive),
+		"DELETE /api/v1/admin/drives/{driveId}": s.ownerOnly(s.removeDrive),
+		"GET /api/v1/drive/callback":            s.ownerOnly(s.driveCallback),
+		"POST /api/v1/admin/recovery-export":    s.ownerOnly(s.recoveryExport),
 	}
 }
 
@@ -115,6 +136,26 @@ func fail(w http.ResponseWriter, r *http.Request, err error) {
 		writeError(w, http.StatusConflict, "folder_not_empty")
 	case errors.Is(err, store.ErrQuotaExceeded):
 		writeError(w, http.StatusRequestEntityTooLarge, "quota_exceeded")
+	case errors.Is(err, storage.ErrChunkSize):
+		writeError(w, http.StatusBadRequest, "chunk_size_mismatch")
+	case errors.Is(err, storage.ErrBadChecksum):
+		writeError(w, http.StatusBadRequest, "invalid_checksum")
+	case errors.Is(err, storage.ErrChecksum):
+		writeError(w, http.StatusUnprocessableEntity, "checksum_mismatch")
+	case errors.Is(err, store.ErrChunkConflict):
+		writeError(w, http.StatusConflict, "chunk_conflict")
+	case errors.Is(err, store.ErrUploadIncomplete):
+		writeError(w, http.StatusConflict, "upload_incomplete")
+	case errors.Is(err, store.ErrDriveInUse):
+		writeError(w, http.StatusConflict, "drive_in_use")
+	case errors.Is(err, storage.ErrNoDrive):
+		writeError(w, http.StatusServiceUnavailable, "no_drive")
+	case errors.Is(err, drive.ErrQuotaExceeded):
+		writeError(w, http.StatusInsufficientStorage, "drive_full")
+	case errors.Is(err, drive.ErrRateLimited):
+		writeError(w, http.StatusServiceUnavailable, "drive_rate_limited")
+	case errors.Is(err, drive.ErrAuth):
+		writeError(w, http.StatusServiceUnavailable, "drive_auth_required")
 	case errors.Is(err, errors.ErrUnsupported):
 		writeError(w, http.StatusNotImplemented, "not_implemented")
 	default:

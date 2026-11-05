@@ -3,6 +3,7 @@
 FROM gcr.io/distroless/static-debian12:nonroot
 COPY build/pinakes /pinakes
 COPY web/dist /web
+COPY --chown=65532:65532 build/data /data
 ENV PINAKES_WEB_DIR=/web
 EXPOSE 8080
 ENTRYPOINT ["/pinakes"]

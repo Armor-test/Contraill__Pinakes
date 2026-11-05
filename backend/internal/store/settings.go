@@ -31,3 +31,27 @@ func (s *Store) SaveSettings(ctx context.Context, st Settings) error {
 		bson.M{"$set": st}, options.UpdateOne().SetUpsert(true))
 	return err
 }
+
+// ErrWrongMasterKey means the DB was written with a different master key.
+var ErrWrongMasterKey = errors.New("master key does not match the one this database was created with")
+
+// EnsureKeyCheck stores the master key fingerprint on first start and
+// afterwards refuses a different key, so data is never mixed across keys.
+func (s *Store) EnsureKeyCheck(ctx context.Context, check string) error {
+	_, err := s.DB.Collection("settings").UpdateOne(ctx,
+		bson.M{"_id": settingsID, "keyCheck": bson.M{"$exists": false}},
+		bson.M{"$set": bson.M{"keyCheck": check}}, options.UpdateOne().SetUpsert(true))
+	if err != nil && !mongo.IsDuplicateKeyError(err) { // dup: doc exists with a keyCheck
+		return err
+	}
+	var doc struct {
+		KeyCheck string `bson:"keyCheck"`
+	}
+	if err := s.DB.Collection("settings").FindOne(ctx, bson.M{"_id": settingsID}).Decode(&doc); err != nil {
+		return err
+	}
+	if doc.KeyCheck != check {
+		return ErrWrongMasterKey
+	}
+	return nil
+}

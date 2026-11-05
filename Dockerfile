@@ -10,11 +10,13 @@ WORKDIR /src
 COPY backend/go.mod backend/go.sum ./
 RUN go mod download
 COPY backend/ ./
-RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /pinakes ./cmd/pinakes
+RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /pinakes ./cmd/pinakes && mkdir -p /out/data
 
 FROM gcr.io/distroless/static-debian12:nonroot
 COPY --from=api /pinakes /pinakes
 COPY --from=web /web/dist /web
+# /data holds the master key; owned by the nonroot user so a fresh volume is writable.
+COPY --from=api --chown=65532:65532 /out/data /data
 ENV PINAKES_WEB_DIR=/web
 EXPOSE 8080
 ENTRYPOINT ["/pinakes"]

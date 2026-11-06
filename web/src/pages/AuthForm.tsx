@@ -4,15 +4,7 @@ import { useI18n } from '../i18n'
 
 type Mode = 'setup' | 'login' | 'register'
 
-export function AuthForm({
-  mode,
-  onDone,
-  onSwitch,
-}: {
-  mode: Mode
-  onDone: (u: User) => void
-  onSwitch?: () => void
-}) {
+export function AuthForm({ mode, onDone, onSwitch }: { mode: Mode; onDone: (u: User) => void; onSwitch?: () => void }) {
   const { t } = useI18n()
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
@@ -24,8 +16,7 @@ export function AuthForm({
     setBusy(true)
     setError('')
     try {
-      const path = mode === 'setup' ? '/setup' : `/auth/${mode}`
-      onDone(await api<User>('POST', path, f))
+      onDone(await api<User>('POST', mode === 'setup' ? '/setup' : `/auth/${mode}`, f))
     } catch (err) {
       setError(errorText(err, t))
     } finally {
@@ -39,17 +30,17 @@ export function AuthForm({
       {mode === 'setup' && (
         <>
           <p className="muted">{t('auth.setupHint')}</p>
-          <label>
+          <label className="field">
             {t('auth.setupToken')}
             <input name="setupToken" required autoComplete="off" />
           </label>
         </>
       )}
-      <label>
+      <label className="field">
         {t('auth.username')}
         <input name="username" required autoComplete="username" />
       </label>
-      <label>
+      <label className="field">
         {t('auth.password')}
         <input
           name="password"
@@ -60,7 +51,7 @@ export function AuthForm({
         />
       </label>
       {error && <p role="alert">{error}</p>}
-      <button disabled={busy}>{title}</button>
+      <button className="btn primary" disabled={busy}>{title}</button>
       {onSwitch && (
         <button type="button" className="link" onClick={onSwitch}>
           {mode === 'login' ? t('auth.toRegister') : t('auth.toLogin')}

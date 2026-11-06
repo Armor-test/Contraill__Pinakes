@@ -77,18 +77,18 @@ func (s *Server) driveCallback(w http.ResponseWriter, r *http.Request, _ *store.
 	}
 	http.SetCookie(w, &http.Cookie{Name: oauthStateCookie, Path: "/api/v1/drive/callback", MaxAge: -1})
 	if r.URL.Query().Get("error") != "" {
-		http.Redirect(w, r, "/?drive=denied", http.StatusSeeOther)
+		http.Redirect(w, r, "/?drive=denied#/pool", http.StatusSeeOther)
 		return
 	}
 	ctx := r.Context()
 	tok, err := s.OAuth.Exchange(ctx, r.URL.Query().Get("code"))
 	if err != nil {
 		slog.WarnContext(ctx, "drive oauth exchange failed", "error", err)
-		http.Redirect(w, r, "/?drive=failed", http.StatusSeeOther)
+		http.Redirect(w, r, "/?drive=failed#/pool", http.StatusSeeOther)
 		return
 	}
 	if tok.RefreshToken == "" {
-		http.Redirect(w, r, "/?drive=failed", http.StatusSeeOther)
+		http.Redirect(w, r, "/?drive=failed#/pool", http.StatusSeeOther)
 		return
 	}
 	email, err := drive.AccountEmail(ctx, s.OAuth, tok)
@@ -113,7 +113,7 @@ func (s *Server) driveCallback(w http.ResponseWriter, r *http.Request, _ *store.
 		fail(w, r, err)
 		return
 	}
-	http.Redirect(w, r, "/?drive=connected", http.StatusSeeOther)
+	http.Redirect(w, r, "/?drive=connected#/pool", http.StatusSeeOther)
 }
 
 // removeDrive disconnects an account that holds no Pinakes data: deletes the

@@ -27,13 +27,18 @@ Durum: `[x]` bitti · `[~]` kısmen · `[ ]` yapılmadı. Ayrıntılı kapsam yo
 
 ## M2 — Encrypted Storage Engine
 
-- [ ] Google OAuth (`drive.file`), şifreli refresh token, otomatik yenileme
-- [ ] Google Cloud OAuth istemcisi (tarayıcıdan kurulacak)
-- [ ] 64 MiB chunk / 1 MiB AES-256-GCM segment formatı, DEK + master key
-- [ ] Streaming şifreleme, resumable upload, chunk retry
-- [ ] SHA-256 + AEAD doğrulama, versioned manifest, tam indirme
-- [ ] Yarım upload durumu, idempotent GC, tombstone
-- [ ] Anahtar/OAuth/metadata kurtarma export'u
+- [x] Google OAuth (`drive.file`), şifreli refresh token, otomatik yenileme → D-007
+- [x] Google Cloud projesi: Drive API, onay ekranı (External, Testing), Web OAuth istemcisi
+- [x] 64 MiB chunk / 1 MiB AES-256-GCM segment formatı, dosya başına DEK + master key (HKDF)
+- [x] Sunucuda streaming şifreleme (bellek ≈ bir segment + 16 MiB upload tamponu), Google resumable upload, istemci retry
+- [x] Chunk boyutu, SHA-256 ve AEAD doğrulaması; versioned manifest; doğrulamalı tam indirme
+- [x] Yarım upload durumu Mongo'da; idempotent GC; tombstone
+- [x] Kurtarma export'u (master key + metadata, owner parolası ile)
+- [x] Testler: 0 B / 1 B / 1 MiB / 64 MiB / 65 MiB, bozulma, bağlantı kopması, tekrar gönderim, restart, eksik chunk, yanlış anahtar
+- [x] Gerçek hesapla deneme (2026-11-06): 0 B, 12 B, 70 MiB yüklendi, SHA-256 eşleşti; silme + GC + revoke doğrulandı, iz kalmadı
+- [ ] OAuth uygulamasını yayınlamak (Testing modunda refresh token 7 gün): HTTPS alan adı + gizlilik sayfası gerekiyor → M3 custom domain ile
+- [ ] İndirme hızı ~0,85 MB/s (Pi üzerinden): chunk'ları paralel/önden çekmek → M3 Range işiyle birlikte
+- [ ] Drive'a yüklenip DB'ye yazılamamış yetim nesneler için klasör taraması → M4 orphan cleanup
 
 ## M3 — Smart Pool & Public Sharing
 

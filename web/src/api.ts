@@ -9,7 +9,24 @@ export type User = {
   usedBytes: number
   reservedBytes: number
 }
-export type Entry = { id: string; name: string; kind: 'file' | 'folder'; size: number; parentId: string | null }
+export type Entry = {
+  id: string
+  name: string
+  kind: 'file' | 'folder'
+  size: number
+  parentId: string | null
+  createdAt: string
+}
+export type DriveAccount = {
+  id: string
+  email: string
+  status: 'ACTIVE' | 'AUTH_REQUIRED' | 'DISABLED'
+  objects: number
+  storedBytes: number
+  quotaLimit: number
+  quotaUsage: number
+  quotaCheckedAt: string
+}
 export type Instance = { setupRequired: boolean; registrationOpen: boolean }
 
 export class ApiError extends Error {

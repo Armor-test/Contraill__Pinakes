@@ -1,84 +1,122 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { api, ApiError, errorText, type Instance, type User } from './api'
-import { useI18n } from './i18n'
+import { useI18n, type Key } from './i18n'
+import { Icon, type IconName } from './ui'
 import { AuthForm } from './pages/AuthForm'
+import { Overview } from './pages/Overview'
 import { Files } from './pages/Files'
+import { Pool } from './pages/Pool'
 import { Settings, Users } from './pages/Admin'
 
-type Tab = 'files' | 'users' | 'settings'
+type Page = 'overview' | 'files' | 'pool' | 'users' | 'settings'
+const pages: Page[] = ['overview', 'files', 'pool', 'users', 'settings']
+const ownerOnly: Page[] = ['pool', 'users']
+const icons: Record<Page, IconName> = { overview: 'overview', files: 'files', pool: 'pool', users: 'users', settings: 'settings' }
+
+function pageFromHash(): Page {
+  const p = location.hash.replace('#/', '') as Page
+  return pages.includes(p) ? p : 'overview'
+}
 
 export default function App() {
   const { t } = useI18n()
   const [instance, setInstance] = useState<Instance | null>(null)
   const [me, setMe] = useState<User | null>(null)
   const [authMode, setAuthMode] = useState<'login' | 'register'>('login')
-  const [tab, setTab] = useState<Tab>('files')
+  const [page, setPage] = useState<Page>(pageFromHash)
+  const [crumbs, setCrumbs] = useState<ReactNode>(null)
   const [error, setError] = useState<unknown>(null)
 
   useEffect(() => {
-    Promise.all([
-      api<Instance>('GET', '/instance'),
-      api<User>('GET', '/auth/me').catch((e) => {
-        if (e instanceof ApiError && e.status === 401) return null
-        throw e
-      }),
-    ]).then(([inst, user]) => {
-      setInstance(inst)
-      setMe(user)
-    }, setError)
+    const onHash = () => setPage(pageFromHash())
+    window.addEventListener('hashchange', onHash)
+    return () => window.removeEventListener('hashchange', onHash)
+  }, [])
+
+  const refreshMe = () =>
+    api<User>('GET', '/auth/me').then(setMe, (e) => {
+      if (e instanceof ApiError && e.status === 401) setMe(null)
+      else throw e
+    })
+
+  useEffect(() => {
+    Promise.all([api<Instance>('GET', '/instance'), refreshMe()]).then(([inst]) => setInstance(inst), setError)
   }, [])
 
   async function logout() {
     await api('POST', '/auth/logout')
     setMe(null)
-    setTab('files')
   }
 
-  if (error) return <main><p role="alert">{errorText(error, t)}</p></main>
-  if (!instance) return <main><p>{t('loading')}</p></main>
+  if (error) return <div className="auth"><p role="alert">{errorText(error, t)}</p></div>
+  if (!instance) return <div className="auth"><p className="muted">{t('loading')}</p></div>
 
   if (!me) {
     const mode = instance.setupRequired ? 'setup' : authMode
     return (
-      <main className="narrow">
-        <h1>Pinakes</h1>
-        <AuthForm
-          key={mode}
-          mode={mode}
-          onDone={(u) => {
-            setInstance({ ...instance, setupRequired: false })
-            setMe(u)
-          }}
-          onSwitch={
-            mode === 'setup' || (!instance.registrationOpen && mode === 'login')
-              ? undefined
-              : () => setAuthMode(mode === 'login' ? 'register' : 'login')
-          }
-        />
-      </main>
+      <div className="auth">
+        <div className="auth-card">
+          <div className="brand"><img src="/icon.svg" alt="" />Pinakes</div>
+          <AuthForm
+            key={mode}
+            mode={mode}
+            onDone={(u) => {
+              setInstance({ ...instance, setupRequired: false })
+              setMe(u)
+            }}
+            onSwitch={
+              mode === 'setup' || (!instance.registrationOpen && mode === 'login')
+                ? undefined
+                : () => setAuthMode(mode === 'login' ? 'register' : 'login')
+            }
+          />
+        </div>
+      </div>
     )
   }
 
-  const tabs: Tab[] = me.role === 'OWNER' ? ['files', 'users', 'settings'] : ['files', 'settings']
+  const isOwner = me.role === 'OWNER'
+  const current = !isOwner && ownerOnly.includes(page) ? 'overview' : page
+  const link = (p: Page) => (
+    <a key={p} className="nav-link" href={`#/${p}`} aria-current={current === p ? 'page' : undefined}>
+      <Icon name={icons[p]} />
+      {t(`nav.${p}` as Key)}
+    </a>
+  )
 
   return (
-    <main>
-      <header>
-        <h1>Pinakes</h1>
-        <nav aria-label="Sections">
-          {tabs.map((id) => (
-            <button key={id} className={tab === id ? 'active' : ''} aria-current={tab === id} onClick={() => setTab(id)}>
-              {t(`tab.${id}`)}
+    <div className="shell">
+      <nav className="sidebar" aria-label="Main">
+        <div className="brand"><img src="/icon.svg" alt="" />Pinakes</div>
+        {link('overview')}
+        <div className="nav-group">{t('nav.storage')}</div>
+        {link('files')}
+        {isOwner && link('pool')}
+        {isOwner && <div className="nav-group">{t('nav.admin')}</div>}
+        {isOwner && link('users')}
+        <div className="spacer" />
+        {link('settings')}
+      </nav>
+      <div className="main">
+        <header className="topbar">
+          <div className="crumbs">{current === 'files' && crumbs ? crumbs : <span>{t(`nav.${current}` as Key)}</span>}</div>
+          <div className="grow" />
+          <div className="user-chip">
+            <span className="hide-sm">{me.username}</span>
+            <span className="avatar" aria-hidden="true">{me.username.slice(0, 2)}</span>
+            <button className="btn ghost icon" onClick={logout} aria-label={t('logout')} title={t('logout')}>
+              <Icon name="logout" />
             </button>
-          ))}
-        </nav>
-        <span className="user">
-          {me.username} <button className="link" onClick={logout}>{t('logout')}</button>
-        </span>
-      </header>
-      {tab === 'files' && <Files me={me} />}
-      {tab === 'users' && <Users me={me} />}
-      {tab === 'settings' && <Settings me={me} />}
-    </main>
+          </div>
+        </header>
+        <main className="content">
+          {current === 'overview' && <Overview me={me} />}
+          {current === 'files' && <Files me={me} onChange={refreshMe} setCrumbs={setCrumbs} />}
+          {current === 'pool' && <Pool />}
+          {current === 'users' && <Users me={me} />}
+          {current === 'settings' && <Settings me={me} />}
+        </main>
+      </div>
+    </div>
   )
 }

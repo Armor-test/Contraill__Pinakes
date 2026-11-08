@@ -52,21 +52,6 @@ func (p *GooglePool) Get(ctx context.Context, id bson.ObjectID) (drive.Provider,
 	return prov, nil
 }
 
-// Pick returns the oldest active account.
-// shortcut: ignores free space; M3 replaces this with the projected-fill-ratio
-// placement and physical capacity reservations.
-func (p *GooglePool) Pick(ctx context.Context, _ int64) (bson.ObjectID, drive.Provider, error) {
-	accs, err := p.Store.ActiveDrives(ctx)
-	if err != nil {
-		return bson.ObjectID{}, nil, err
-	}
-	if len(accs) == 0 {
-		return bson.ObjectID{}, nil, ErrNoDrive
-	}
-	prov, err := p.Get(ctx, accs[0].ID)
-	return accs[0].ID, prov, err
-}
-
 // Forget drops a cached client (account reconnected or removed).
 func (p *GooglePool) Forget(id bson.ObjectID) {
 	p.mu.Lock()
@@ -90,15 +75,7 @@ func (p *GooglePool) OpenToken(acc *store.DriveAccount) (*oauth2.Token, error) {
 
 // StaticPool serves fixed providers; used by tests and local experiments.
 type StaticPool struct {
-	IDs       []bson.ObjectID
 	Providers map[bson.ObjectID]drive.Provider
-}
-
-func (p *StaticPool) Pick(context.Context, int64) (bson.ObjectID, drive.Provider, error) {
-	if len(p.IDs) == 0 {
-		return bson.ObjectID{}, nil, ErrNoDrive
-	}
-	return p.IDs[0], p.Providers[p.IDs[0]], nil
 }
 
 func (p *StaticPool) Get(_ context.Context, id bson.ObjectID) (drive.Provider, error) {

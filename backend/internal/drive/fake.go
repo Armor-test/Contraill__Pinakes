@@ -85,6 +85,22 @@ func (f *FakeDrive) Download(ctx context.Context, id string) (io.ReadCloser, err
 	return io.NopCloser(bytes.NewReader(bytes.Clone(b))), nil
 }
 
+func (f *FakeDrive) DownloadRange(ctx context.Context, id string, off, n int64) (io.ReadCloser, error) {
+	if err := f.check(ctx, OpDownload, id, ""); err != nil {
+		return nil, err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	b, ok := f.objects[id]
+	if !ok {
+		return nil, ErrNotFound
+	}
+	if off < 0 || n < 0 || off+n > int64(len(b)) {
+		return nil, fmt.Errorf("fake drive: range %d+%d outside object of %d bytes", off, n, len(b))
+	}
+	return io.NopCloser(bytes.NewReader(bytes.Clone(b[off : off+n]))), nil
+}
+
 func (f *FakeDrive) Delete(ctx context.Context, id string) error {
 	if err := f.check(ctx, OpDelete, id, ""); err != nil {
 		return err

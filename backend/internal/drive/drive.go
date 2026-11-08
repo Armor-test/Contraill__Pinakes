@@ -27,6 +27,8 @@ type Provider interface {
 	// Upload stores exactly size bytes from r and returns the provider object ID.
 	Upload(ctx context.Context, name string, r io.Reader, size int64) (string, error)
 	Download(ctx context.Context, id string) (io.ReadCloser, error)
+	// DownloadRange returns bytes [off, off+n) of an object.
+	DownloadRange(ctx context.Context, id string, off, n int64) (io.ReadCloser, error)
 	Delete(ctx context.Context, id string) error
 	Quota(ctx context.Context) (Quota, error)
 }

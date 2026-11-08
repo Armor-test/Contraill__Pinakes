@@ -4,6 +4,7 @@
 package storage
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -12,6 +13,8 @@ import (
 	"io"
 	"log/slog"
 	"regexp"
+	"slices"
+	"sync"
 	"time"
 
 	"github.com/Contraill/Pinakes/backend/internal/drive"
@@ -23,6 +26,7 @@ import (
 
 var (
 	ErrNoDrive     = errors.New("no active drive account")
+	ErrPoolFull    = errors.New("no drive account has room for this chunk")
 	ErrChunkSize   = errors.New("chunk length does not match the upload layout")
 	ErrChecksum    = errors.New("chunk checksum mismatch")
 	ErrBadChecksum = errors.New("X-Chunk-SHA256 must be 64 lowercase hex characters")
@@ -34,8 +38,6 @@ var errUploadStopped = errors.New("drive upload stopped reading")
 
 // Providers resolves Drive accounts to clients.
 type Providers interface {
-	// Pick chooses the account for a new chunk object of encSize bytes.
-	Pick(ctx context.Context, encSize int64) (bson.ObjectID, drive.Provider, error)
 	Get(ctx context.Context, driveID bson.ObjectID) (drive.Provider, error)
 }
 
@@ -43,6 +45,149 @@ type Engine struct {
 	Store  *store.Store
 	Keys   *keys.Master
 	Drives Providers
+	// PerDriveUploads caps concurrent chunk uploads per account (default 2).
+	PerDriveUploads int
+
+	mu      sync.Mutex
+	slots   map[bson.ObjectID]chan struct{}
+	backoff map[bson.ObjectID]time.Duration
+}
+
+func (e *Engine) slot(id bson.ObjectID) chan struct{} {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.slots == nil {
+		e.slots = map[bson.ObjectID]chan struct{}{}
+	}
+	if e.slots[id] == nil {
+		e.slots[id] = make(chan struct{}, max(1, cmp.Or(e.PerDriveUploads, 2)))
+	}
+	return e.slots[id]
+}
+
+// fill is the account's fill ratio after storing n more bytes; accounts that
+// report no limit count as empty.
+func fill(d *store.DriveAccount, n int64) float64 {
+	if d.QuotaLimit <= 0 {
+		return 0
+	}
+	return float64(d.Used()+n) / float64(d.QuotaLimit)
+}
+
+// place picks the account with the lowest projected fill ratio that has a free
+// upload slot and room for encSize bytes, and reserves that space atomically.
+// release must be called with whether the chunk was kept.
+func (e *Engine) place(ctx context.Context, encSize int64) (bson.ObjectID, drive.Provider, func(stored bool), error) {
+	now := time.Now()
+	cands, err := e.Store.PlacementCandidates(ctx, now)
+	if err != nil {
+		return bson.ObjectID{}, nil, nil, err
+	}
+	if len(cands) == 0 {
+		return bson.ObjectID{}, nil, nil, e.whyNoCandidates(ctx)
+	}
+	slices.SortStableFunc(cands, func(a, b store.DriveAccount) int { return cmp.Compare(fill(&a, encSize), fill(&b, encSize)) })
+	for pass := 0; pass < 2; pass++ { // pass 0: only idle accounts; pass 1: wait for a slot
+		for _, c := range cands {
+			slot := e.slot(c.ID)
+			if pass == 0 {
+				select {
+				case slot <- struct{}{}:
+				default:
+					continue
+				}
+			} else {
+				select {
+				case slot <- struct{}{}:
+				case <-ctx.Done():
+					return bson.ObjectID{}, nil, nil, ctx.Err()
+				}
+			}
+			ok, err := e.Store.ReserveOnDrive(ctx, c.ID, encSize, now)
+			if err == nil && ok {
+				var prov drive.Provider
+				if prov, err = e.Drives.Get(ctx, c.ID); err == nil {
+					id := c.ID
+					return id, prov, func(stored bool) {
+						_ = e.Store.ReleaseOnDrive(context.WithoutCancel(ctx), id, encSize, stored)
+						<-slot
+					}, nil
+				}
+				_ = e.Store.ReleaseOnDrive(context.WithoutCancel(ctx), c.ID, encSize, false)
+			}
+			<-slot
+			if err != nil {
+				return bson.ObjectID{}, nil, nil, err
+			}
+		}
+	}
+	return bson.ObjectID{}, nil, nil, ErrPoolFull
+}
+
+// whyNoCandidates distinguishes "connect a Drive" from "the pool is full or busy".
+func (e *Engine) whyNoCandidates(ctx context.Context) error {
+	accs, err := e.Store.ListDrives(ctx)
+	if err != nil {
+		return err
+	}
+	for _, a := range accs {
+		if a.Status == store.DriveActive || a.Status == store.DriveFull {
+			return ErrPoolFull // full, or every usable account is throttled right now
+		}
+	}
+	return ErrNoDrive
+}
+
+// noteResult turns provider errors into account states so placement routes
+// around the problem: FULL, THROTTLED (exponential backoff) or AUTH_REQUIRED.
+func (e *Engine) noteResult(ctx context.Context, id bson.ObjectID, err error) {
+	ctx = context.WithoutCancel(ctx)
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.backoff == nil {
+		e.backoff = map[bson.ObjectID]time.Duration{}
+	}
+	switch {
+	case err == nil:
+		delete(e.backoff, id)
+	case errors.Is(err, drive.ErrRateLimited):
+		d := min(max(2*e.backoff[id], 30*time.Second), 15*time.Minute)
+		e.backoff[id] = d
+		_ = e.Store.ThrottleDrive(ctx, id, time.Now().Add(d))
+	case errors.Is(err, drive.ErrQuotaExceeded):
+		_ = e.Store.MarkDriveFull(ctx, id)
+	case errors.Is(err, drive.ErrAuth):
+		_ = e.Store.SetDriveStatus(ctx, id, store.DriveAuthRequired)
+	}
+}
+
+// RefreshQuotas reads usage from Google for every usable account.
+func (e *Engine) RefreshQuotas(ctx context.Context) {
+	accs, err := e.Store.ListDrives(ctx)
+	if err != nil {
+		return
+	}
+	for _, a := range accs {
+		if a.Status != store.DriveActive && a.Status != store.DriveFull {
+			continue
+		}
+		if err := e.RefreshQuota(ctx, a.ID); err != nil {
+			slog.WarnContext(ctx, "quota refresh failed", "drive", a.ID.Hex(), "error", err)
+		}
+	}
+}
+
+func (e *Engine) RefreshQuota(ctx context.Context, id bson.ObjectID) error {
+	prov, err := e.Drives.Get(ctx, id)
+	if err != nil {
+		return err
+	}
+	q, err := prov.Quota(ctx)
+	if err != nil {
+		e.noteResult(ctx, id, err)
+		return err
+	}
+	return e.Store.SetDriveQuota(ctx, id, q.Limit, q.Usage)
 }
 
 func chunkCount(size int64) int {
@@ -105,10 +250,12 @@ func (e *Engine) PutChunk(ctx context.Context, owner, uploadID bson.ObjectID, in
 		return err
 	}
 	encSize := format.EncryptedSize(length)
-	driveID, prov, err := e.Drives.Pick(ctx, encSize)
+	driveID, prov, release, err := e.place(ctx, encSize)
 	if err != nil {
 		return err
 	}
+	stored := false
+	defer func() { release(stored) }()
 
 	h := sha256.New()
 	pr, pw := io.Pipe()
@@ -136,11 +283,10 @@ func (e *Engine) PutChunk(ctx context.Context, owner, uploadID bson.ObjectID, in
 		}
 		return err
 	case upErr != nil:
-		if errors.Is(upErr, drive.ErrAuth) {
-			_ = e.Store.SetDriveStatus(context.WithoutCancel(ctx), driveID, store.DriveAuthRequired)
-		}
+		e.noteResult(ctx, driveID, upErr)
 		return upErr
 	}
+	e.noteResult(ctx, driveID, nil)
 	if got := hex.EncodeToString(h.Sum(nil)); got != wantSHA {
 		e.discard(ctx, driveID, prov, objID)
 		return ErrChecksum
@@ -149,7 +295,8 @@ func (e *Engine) PutChunk(ctx context.Context, owner, uploadID bson.ObjectID, in
 	added, err := e.Store.AddChunk(ctx, uploadID, store.ChunkRef{
 		Index: index, DriveID: driveID, ObjectID: objID, Size: length, EncSize: encSize, SHA256: wantSHA,
 	})
-	if err != nil || !added {
+	stored = err == nil && added
+	if !stored {
 		e.discard(ctx, driveID, prov, objID)
 		if err != nil {
 			return err
@@ -185,36 +332,88 @@ func (e *Engine) Abort(ctx context.Context, owner, uploadID bson.ObjectID) error
 	return e.Store.AbortUpload(ctx, owner, uploadID)
 }
 
-// Download writes the file's plaintext to w, verifying every chunk. On error,
-// already verified bytes may have been written; callers must abort the response.
+// Download writes the whole file's plaintext to w (see DownloadRange).
 func (e *Engine) Download(ctx context.Context, f *store.Entry, w io.Writer) error {
+	return e.DownloadRange(ctx, f, w, 0, f.Size)
+}
+
+// DownloadRange writes plaintext bytes [off, off+n) of f to w. Whole chunks
+// are fetched in one request and checked against their SHA-256; partial
+// chunks fetch only the covering segments, each authenticated by AES-GCM.
+// On error, already verified bytes may have been written; callers must abort
+// the response.
+func (e *Engine) DownloadRange(ctx context.Context, f *store.Entry, w io.Writer, off, n int64) error {
 	if f.Kind != store.KindFile || f.Manifest == nil {
 		return store.ErrNotFound
+	}
+	if off < 0 || n < 0 || off+n > f.Size {
+		return ErrChunkSize
+	}
+	if n == 0 {
+		return nil
 	}
 	dek, err := e.Keys.Open(keys.PurposeDEK, f.ID.Hex(), f.Manifest.DEK)
 	if err != nil {
 		return err
 	}
 	for _, c := range f.Manifest.Chunks {
+		start := int64(c.Index) * format.ChunkSize
+		lo, hi := max(off, start), min(off+n, start+c.Size)
+		if lo >= hi {
+			continue
+		}
 		prov, err := e.Drives.Get(ctx, c.DriveID)
+		if err == nil {
+			if lo == start && hi == start+c.Size {
+				err = e.wholeChunk(ctx, prov, c, dek, f.ID, w)
+			} else {
+				err = e.partialChunk(ctx, prov, c, dek, f.ID, w, lo-start, hi-lo)
+			}
+		}
 		if err != nil {
 			return fmt.Errorf("chunk %d: %w", c.Index, err)
-		}
-		rc, err := prov.Download(ctx, c.ObjectID)
-		if err != nil {
-			return fmt.Errorf("chunk %d: %w", c.Index, err)
-		}
-		h := sha256.New()
-		err = format.DecryptChunk(io.MultiWriter(w, h), rc, dek, f.ID, uint32(c.Index))
-		rc.Close()
-		if err != nil {
-			return fmt.Errorf("chunk %d: %w", c.Index, err)
-		}
-		if hex.EncodeToString(h.Sum(nil)) != c.SHA256 {
-			return fmt.Errorf("chunk %d: %w", c.Index, ErrChecksum)
 		}
 	}
 	return nil
+}
+
+func (e *Engine) wholeChunk(ctx context.Context, prov drive.Provider, c store.ChunkRef, dek []byte, fileID bson.ObjectID, w io.Writer) error {
+	rc, err := prov.Download(ctx, c.ObjectID)
+	if err != nil {
+		return err
+	}
+	defer rc.Close()
+	h := sha256.New()
+	if err := format.DecryptChunk(io.MultiWriter(w, h), rc, dek, fileID, uint32(c.Index)); err != nil {
+		return err
+	}
+	if hex.EncodeToString(h.Sum(nil)) != c.SHA256 {
+		return ErrChecksum
+	}
+	return nil
+}
+
+func (e *Engine) partialChunk(ctx context.Context, prov drive.Provider, c store.ChunkRef, dek []byte, fileID bson.ObjectID, w io.Writer, off, n int64) error {
+	hdr, err := prov.DownloadRange(ctx, c.ObjectID, 0, format.HeaderSize)
+	if err != nil {
+		return err
+	}
+	b, err := io.ReadAll(hdr)
+	hdr.Close()
+	if err != nil {
+		return err
+	}
+	salt, err := format.ParseHeader(b)
+	if err != nil {
+		return err
+	}
+	first, last, encOff, encLen := format.Span(c.Size, off, n)
+	rc, err := prov.DownloadRange(ctx, c.ObjectID, encOff, encLen)
+	if err != nil {
+		return err
+	}
+	defer rc.Close()
+	return format.DecryptSegments(w, rc, dek, fileID, uint32(c.Index), salt, c.Size, first, last, off-int64(first)*format.SegmentSize, n)
 }
 
 // Collect aborts expired uploads and deletes queued Drive objects. Every step
@@ -260,11 +459,12 @@ func (e *Engine) Collect(ctx context.Context) error {
 	}
 }
 
-// RunGC collects garbage every interval until ctx ends.
+// RunGC refreshes Drive quotas and collects garbage every interval until ctx ends.
 func (e *Engine) RunGC(ctx context.Context, every time.Duration) {
 	t := time.NewTicker(every)
 	defer t.Stop()
 	for {
+		e.RefreshQuotas(ctx)
 		if err := e.Collect(ctx); err != nil && ctx.Err() == nil {
 			slog.ErrorContext(ctx, "gc run failed", "error", err)
 		}

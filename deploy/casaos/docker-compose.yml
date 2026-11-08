@@ -4,6 +4,9 @@ name: pinakes
 services:
   mongo:
     image: mongo:8.0
+    # MongoDB's recommended file-handle limit; WiredTiger aborts on EMFILE.
+    ulimits:
+      nofile: { soft: 64000, hard: 64000 }
     container_name: pinakes-mongo
     command: ["--replSet", "rs0", "--bind_ip_all", "--wiredTigerCacheSizeGB", "0.25"]
     restart: unless-stopped
@@ -32,9 +35,12 @@ services:
       # Plain HTTP on LAN/Tailscale until TLS is set up (M4); browsers drop
       # Secure cookies on http:// origins other than localhost.
       PINAKES_COOKIE_SECURE: "false"
-      # Google only accepts http:// redirects on localhost; reach the app through
-      # `ssh -L 8080:localhost:8080 <host>` to connect Drives until HTTPS is set up.
-      PINAKES_PUBLIC_URL: http://localhost:8080
+      # Google accepts plain http:// redirects only on localhost, so Drives are
+      # connected through `ssh -L 8080:localhost:8080 <host>`. With a domain later,
+      # change these URLs only; stored data, tokens and keys are unaffected.
+      PINAKES_OAUTH_REDIRECT_URL: http://localhost:8080/api/v1/drive/callback
+      PINAKES_APP_URL: ""
+      PINAKES_SHARE_BASE_URL: ""
     env_file:
       # PINAKES_GOOGLE_CLIENT_ID / PINAKES_GOOGLE_CLIENT_SECRET (root-only, 0600)
       - path: /DATA/AppData/pinakes/secrets.env

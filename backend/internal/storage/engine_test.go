@@ -44,7 +44,7 @@ func newEnv(t *testing.T) *env {
 	if err != nil {
 		t.Fatal(err)
 	}
-	pool := &StaticPool{IDs: []bson.ObjectID{acc.ID}, Providers: map[bson.ObjectID]drive.Provider{acc.ID: fake}}
+	pool := &StaticPool{Providers: map[bson.ObjectID]drive.Provider{acc.ID: fake}}
 	return &env{e: &Engine{Store: st, Keys: master, Drives: pool}, fake: fake, drive: acc.ID, owner: owner}
 }
 
@@ -293,5 +293,175 @@ func TestAbortDeleteAndGC(t *testing.T) {
 	}
 	if err := v.e.Store.DeleteDrive(ctx, v.drive); err != nil {
 		t.Fatalf("empty drive should be removable: %v", err)
+	}
+}
+
+// addDrive registers another fake account with the given Google figures.
+func (v *env) addDrive(t *testing.T, email string, limit, usage int64) (bson.ObjectID, *drive.FakeDrive) {
+	t.Helper()
+	acc := &store.DriveAccount{ID: bson.NewObjectID(), Email: email, Status: store.DriveActive}
+	if err := v.e.Store.CreateDrive(ctx, acc); err != nil {
+		t.Fatal(err)
+	}
+	if err := v.e.Store.SetDriveQuota(ctx, acc.ID, limit, usage); err != nil {
+		t.Fatal(err)
+	}
+	fake := drive.NewFakeDrive(0)
+	v.e.Drives.(*StaticPool).Providers[acc.ID] = fake
+	return acc.ID, fake
+}
+
+// onlyPool removes the default unlimited account so placement sees just the added ones.
+func (v *env) onlyPool(t *testing.T) {
+	t.Helper()
+	if err := v.e.Store.SetDriveStatus(ctx, v.drive, store.DriveDisabled); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (v *env) putOne(t *testing.T, name string, data []byte) error {
+	t.Helper()
+	u, err := v.e.CreateUpload(ctx, v.owner.ID, nil, name, int64(len(data)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return v.e.PutChunk(ctx, v.owner.ID, u.ID, 0, bytes.NewReader(data), int64(len(data)), sum(data))
+}
+
+const GiB = 1 << 30
+
+func TestPlacementFollowsProjectedFillRatio(t *testing.T) {
+	v := newEnv(t)
+	v.onlyPool(t)
+	small, smallFake := v.addDrive(t, "small@example.com", 15*GiB, 3*GiB) // 20 % full
+	big, bigFake := v.addDrive(t, "big@example.com", 100*GiB, 50*GiB)     // 50 % full
+
+	if err := v.putOne(t, "a", randomBytes(1000)); err != nil {
+		t.Fatal(err)
+	}
+	if smallFake.Len() != 1 || bigFake.Len() != 0 {
+		t.Fatalf("emptier (by ratio) 15 GB account should win: small=%d big=%d", smallFake.Len(), bigFake.Len())
+	}
+	_ = v.e.Store.SetDriveQuota(ctx, small, 15*GiB, 12*GiB) // now 80 % full
+	if err := v.putOne(t, "b", randomBytes(1000)); err != nil {
+		t.Fatal(err)
+	}
+	if bigFake.Len() != 1 {
+		t.Fatal("chunk should move to the 100 GB account once it is relatively emptier")
+	}
+	_ = v.e.Store.SetDriveQuota(ctx, big, 100*GiB, 100*GiB-store.DriveHeadroom/2) // inside headroom
+	_ = v.e.Store.SetDriveQuota(ctx, small, 15*GiB, 15*GiB-store.DriveHeadroom/2)
+	if err := v.putOne(t, "c", randomBytes(1000)); !errors.Is(err, ErrPoolFull) {
+		t.Fatalf("no account has room beyond its headroom: want ErrPoolFull, got %v", err)
+	}
+	for _, id := range []bson.ObjectID{small, big} {
+		d, _ := v.e.Store.Drive(ctx, id)
+		if d.Status != store.DriveFull || d.ReservedBytes != 0 {
+			t.Fatalf("%s: status=%s reserved=%d", d.Email, d.Status, d.ReservedBytes)
+		}
+	}
+}
+
+func TestConcurrentReservationsNeverOverbook(t *testing.T) {
+	v := newEnv(t)
+	v.onlyPool(t)
+	chunk := int64(10 << 20)
+	id, _ := v.addDrive(t, "tight@example.com", 10*GiB, 10*GiB-store.DriveHeadroom-chunk-chunk/2) // room for 1.5 chunks
+	results := make(chan bool, 8)
+	for range 8 {
+		go func() {
+			ok, err := v.e.Store.ReserveOnDrive(ctx, id, chunk, time.Now())
+			if err != nil {
+				t.Error(err)
+			}
+			results <- ok
+		}()
+	}
+	granted := 0
+	for range 8 {
+		if <-results {
+			granted++
+		}
+	}
+	if granted != 1 {
+		t.Fatalf("%d reservations granted for room of one", granted)
+	}
+}
+
+func TestFullDriveFallsThroughToAnother(t *testing.T) {
+	v := newEnv(t)
+	v.onlyPool(t)
+	first, firstFake := v.addDrive(t, "first@example.com", 100*GiB, 0)
+	_, secondFake := v.addDrive(t, "second@example.com", 100*GiB, 10*GiB)
+	firstFake.Fault = func(op drive.Op, _, _ string) error { // Google says full although our figures disagree
+		if op == drive.OpUpload {
+			return drive.ErrQuotaExceeded
+		}
+		return nil
+	}
+	data := randomBytes(2000)
+	u, _ := v.e.CreateUpload(ctx, v.owner.ID, nil, "x", 2000)
+	if err := v.e.PutChunk(ctx, v.owner.ID, u.ID, 0, bytes.NewReader(data), 2000, sum(data)); !errors.Is(err, drive.ErrQuotaExceeded) {
+		t.Fatalf("first attempt: %v", err)
+	}
+	if d, _ := v.e.Store.Drive(ctx, first); d.Status != store.DriveFull {
+		t.Fatalf("full account status = %s", d.Status)
+	}
+	if err := v.e.PutChunk(ctx, v.owner.ID, u.ID, 0, bytes.NewReader(data), 2000, sum(data)); err != nil {
+		t.Fatalf("retry should land on the second account: %v", err)
+	}
+	if secondFake.Len() != 1 {
+		t.Fatal("chunk not on the second account")
+	}
+}
+
+func TestThrottledDriveIsSkippedButReadable(t *testing.T) {
+	v := newEnv(t)
+	v.onlyPool(t)
+	a, aFake := v.addDrive(t, "a@example.com", 100*GiB, 0)
+	_, bFake := v.addDrive(t, "b@example.com", 100*GiB, 50*GiB)
+	f := v.upload(t, "early", randomBytes(500)) // lands on a (emptier)
+	if aFake.Len() != 1 {
+		t.Fatal("setup: expected chunk on a")
+	}
+	aFake.Fault = func(op drive.Op, _, _ string) error {
+		if op == drive.OpUpload {
+			return drive.ErrRateLimited
+		}
+		return nil
+	}
+	if err := v.putOne(t, "x", randomBytes(100)); !errors.Is(err, drive.ErrRateLimited) {
+		t.Fatalf("want rate limit, got %v", err)
+	}
+	if d, _ := v.e.Store.Drive(ctx, a); !d.ThrottledUntil.After(time.Now()) {
+		t.Fatal("account not throttled")
+	}
+	if err := v.putOne(t, "y", randomBytes(100)); err != nil || bFake.Len() != 1 {
+		t.Fatalf("new upload should go to b while a is throttled: %v", err)
+	}
+	if _, err := v.download(f); err != nil {
+		t.Fatalf("existing data on a throttled account must stay readable: %v", err)
+	}
+}
+
+func TestRangeDownloadMatchesOriginal(t *testing.T) {
+	v := newEnv(t)
+	data := randomBytes(format.ChunkSize + 3<<20 + 123) // two chunks, short last one
+	f := v.upload(t, "video.mp4", data)
+	size := int64(len(data))
+	for _, r := range [][2]int64{
+		{0, 10}, {1<<20 - 5, 10}, {format.ChunkSize - 100, 200}, // segment and chunk boundaries
+		{format.ChunkSize + 5, 1 << 20}, {size - 1, 1}, {0, size}, {7, size - 7},
+	} {
+		var out bytes.Buffer
+		if err := v.e.DownloadRange(ctx, f, &out, r[0], r[1]); err != nil {
+			t.Fatalf("range %v: %v", r, err)
+		}
+		if !bytes.Equal(out.Bytes(), data[r[0]:r[0]+r[1]]) {
+			t.Fatalf("range %v differs from the original bytes", r)
+		}
+	}
+	if err := v.e.DownloadRange(ctx, f, &bytes.Buffer{}, size-1, 2); !errors.Is(err, ErrChunkSize) {
+		t.Fatalf("out-of-bounds range: %v", err)
 	}
 }

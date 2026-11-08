@@ -1,5 +1,5 @@
-# Private planning docs (kept local for now)
-docs/
+# Private roadmap (kept local for now)
+docs/DEVELOPMENT_PLAN.md
 
 # Build output
 /backend/bin/

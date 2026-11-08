@@ -122,6 +122,20 @@ func (g *Google) Download(ctx context.Context, id string) (io.ReadCloser, error)
 	return res.Body, nil
 }
 
+func (g *Google) DownloadRange(ctx context.Context, id string, off, n int64) (io.ReadCloser, error) {
+	call := g.svc.Files.Get(id).Context(ctx)
+	call.Header().Set("Range", fmt.Sprintf("bytes=%d-%d", off, off+n-1))
+	res, err := call.Download()
+	if err != nil {
+		return nil, mapErr(err)
+	}
+	if res.StatusCode != http.StatusPartialContent {
+		res.Body.Close()
+		return nil, fmt.Errorf("drive: range request answered with %s", res.Status)
+	}
+	return res.Body, nil
+}
+
 func (g *Google) Delete(ctx context.Context, id string) error {
 	return mapErr(g.svc.Files.Delete(id).Context(ctx).Do())
 }

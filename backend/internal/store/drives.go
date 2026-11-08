@@ -14,9 +14,15 @@ type DriveStatus string
 
 const (
 	DriveActive       DriveStatus = "ACTIVE"
+	DriveFull         DriveStatus = "FULL"
+	DriveThrottled    DriveStatus = "THROTTLED" // reported only; derived from ThrottledUntil
 	DriveAuthRequired DriveStatus = "AUTH_REQUIRED"
 	DriveDisabled     DriveStatus = "DISABLED"
 )
+
+// DriveHeadroom is kept free on every account so Google's own overhead and
+// stale usage figures never push it over its limit.
+const DriveHeadroom = 256 << 20
 
 var ErrDriveInUse = errors.New("drive account still holds Pinakes data")
 
@@ -34,8 +40,17 @@ type DriveAccount struct {
 	QuotaLimit     int64     `bson:"quotaLimit" json:"quotaLimit"`
 	QuotaUsage     int64     `bson:"quotaUsage" json:"quotaUsage"`
 	QuotaCheckedAt time.Time `bson:"quotaCheckedAt" json:"quotaCheckedAt"`
-	CreatedAt      time.Time `bson:"createdAt" json:"createdAt"`
+	// ReservedBytes is held by chunk uploads in flight; UnaccountedBytes was
+	// written since QuotaUsage was last read from Google.
+	ReservedBytes    int64     `bson:"reservedBytes" json:"reservedBytes"`
+	UnaccountedBytes int64     `bson:"unaccountedBytes" json:"-"`
+	ThrottledUntil   time.Time `bson:"throttledUntil" json:"throttledUntil,omitzero"`
+	CreatedAt        time.Time `bson:"createdAt" json:"createdAt"`
+	HasCredentials   bool      `bson:"-" json:"hasCredentials"`
 }
+
+// Used is the best estimate of occupied bytes, including in-flight uploads.
+func (d *DriveAccount) Used() int64 { return d.QuotaUsage + d.UnaccountedBytes + d.ReservedBytes }
 
 func (s *Store) drives() *mongo.Collection { return s.DB.Collection("drives") }
 
@@ -71,9 +86,10 @@ func (s *Store) ListDrives(ctx context.Context) ([]DriveAccount, error) {
 	return out, cur.All(ctx, &out)
 }
 
-// ActiveDrives returns accounts that may receive new chunks, oldest first.
-func (s *Store) ActiveDrives(ctx context.Context) ([]DriveAccount, error) {
-	cur, err := s.drives().Find(ctx, bson.M{"status": DriveActive}, options.Find().SetSort(bson.M{"createdAt": 1}))
+// PlacementCandidates returns accounts that may receive new chunks now.
+func (s *Store) PlacementCandidates(ctx context.Context, now time.Time) ([]DriveAccount, error) {
+	cur, err := s.drives().Find(ctx, bson.M{"status": DriveActive, "throttledUntil": bson.M{"$not": bson.M{"$gt": now}}},
+		options.Find().SetSort(bson.M{"createdAt": 1}))
 	if err != nil {
 		return nil, err
 	}
@@ -91,10 +107,57 @@ func (s *Store) SetDriveStatus(ctx context.Context, id bson.ObjectID, status Dri
 	return err
 }
 
+// SetDriveQuota stores fresh figures from Google and flips the account between
+// ACTIVE and FULL accordingly (other states are left alone).
 func (s *Store) SetDriveQuota(ctx context.Context, id bson.ObjectID, limit, usage int64) error {
-	_, err := s.drives().UpdateOne(ctx, bson.M{"_id": id}, bson.M{"$set": bson.M{
-		"quotaLimit": limit, "quotaUsage": usage, "quotaCheckedAt": time.Now().UTC(),
-	}})
+	next := DriveActive
+	if limit > 0 && usage+DriveHeadroom > limit {
+		next = DriveFull
+	}
+	_, err := s.drives().UpdateOne(ctx, bson.M{"_id": id}, bson.A{bson.M{"$set": bson.M{
+		"quotaLimit": limit, "quotaUsage": usage, "quotaCheckedAt": time.Now().UTC(), "unaccountedBytes": 0,
+		"status": bson.M{"$cond": bson.A{bson.M{"$in": bson.A{"$status", bson.A{DriveActive, DriveFull}}}, next, "$status"}},
+	}}})
+	return err
+}
+
+// ReserveOnDrive atomically books n bytes of physical space, failing (false)
+// when the account is not ACTIVE, is throttled, or would exceed its limit.
+func (s *Store) ReserveOnDrive(ctx context.Context, id bson.ObjectID, n int64, now time.Time) (bool, error) {
+	res, err := s.drives().UpdateOne(ctx, bson.M{
+		"_id": id, "status": DriveActive, "throttledUntil": bson.M{"$not": bson.M{"$gt": now}},
+		"$or": bson.A{
+			bson.M{"quotaLimit": 0},
+			bson.M{"$expr": bson.M{"$lte": bson.A{
+				bson.M{"$add": bson.A{"$quotaUsage", "$unaccountedBytes", "$reservedBytes", n, DriveHeadroom}}, "$quotaLimit",
+			}}},
+		},
+	}, bson.M{"$inc": bson.M{"reservedBytes": n}})
+	if err != nil {
+		return false, err
+	}
+	return res.ModifiedCount == 1, nil
+}
+
+// ReleaseOnDrive ends a reservation; stored bytes stay counted until Google's
+// usage figure catches up at the next quota refresh.
+func (s *Store) ReleaseOnDrive(ctx context.Context, id bson.ObjectID, n int64, stored bool) error {
+	inc := bson.M{"reservedBytes": -n}
+	if stored {
+		inc["unaccountedBytes"] = n
+	}
+	_, err := s.drives().UpdateOne(ctx, bson.M{"_id": id}, bson.M{"$inc": inc})
+	return err
+}
+
+func (s *Store) ThrottleDrive(ctx context.Context, id bson.ObjectID, until time.Time) error {
+	_, err := s.drives().UpdateOne(ctx, bson.M{"_id": id}, bson.M{"$set": bson.M{"throttledUntil": until}})
+	return err
+}
+
+// MarkDriveFull is used when Google rejects an upload for lack of space.
+func (s *Store) MarkDriveFull(ctx context.Context, id bson.ObjectID) error {
+	_, err := s.drives().UpdateOne(ctx, bson.M{"_id": id, "status": DriveActive}, bson.M{"$set": bson.M{"status": DriveFull}})
 	return err
 }
 
@@ -110,7 +173,7 @@ func (s *Store) DeleteDrive(ctx context.Context, id bson.ObjectID) error {
 		}
 		return ErrDriveInUse
 	}
-	return nil
+	return s.DeleteDriveCredentials(ctx, id) // saved sign-in details go with the account
 }
 
 func (s *Store) countDriveObject(ctx context.Context, id bson.ObjectID, objects, bytes int64) error {

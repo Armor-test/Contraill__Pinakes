@@ -46,7 +46,7 @@ func newEnv(t *testing.T) *env {
 	}
 	s.Keys = master
 	s.Engine = &storage.Engine{Store: st, Keys: master, Drives: &storage.StaticPool{
-		IDs: []bson.ObjectID{acc.ID}, Providers: map[bson.ObjectID]drive.Provider{acc.ID: drive.NewFakeDrive(0)},
+		Providers: map[bson.ObjectID]drive.Provider{acc.ID: drive.NewFakeDrive(0)},
 	}}
 	srv := httptest.NewServer(s.Handler())
 	t.Cleanup(srv.Close)

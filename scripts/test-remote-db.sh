@@ -17,7 +17,7 @@ cleanup() {
 trap cleanup EXIT
 
 ssh "$host" "docker rm -f -v $name >/dev/null 2>&1
-  docker run -d --rm --name $name -p 127.0.0.1:$port:27017 mongo:8.0 \
+  docker run -d --rm --name $name -p 127.0.0.1:$port:27017 --ulimit nofile=64000:64000 mongo:8.0 \
     --replSet rs0 --wiredTigerCacheSizeGB 0.25 >/dev/null &&
   until docker exec $name mongosh --quiet --eval 'if (!db.hello().isWritablePrimary) { try { rs.initiate() } catch (e) {} quit(1) }' >/dev/null 2>&1; do sleep 1; done"
 

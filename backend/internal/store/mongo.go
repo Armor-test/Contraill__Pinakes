@@ -65,6 +65,12 @@ func (s *Store) ensureIndexes(ctx context.Context) error {
 		"drives":  {{Keys: bson.D{{Key: "email", Value: 1}}, Options: options.Index().SetUnique(true)}},
 		"uploads": {{Keys: bson.D{{Key: "expiresAt", Value: 1}}}, {Keys: bson.D{{Key: "ownerId", Value: 1}}}},
 		"garbage": {{Keys: bson.D{{Key: "queuedAt", Value: 1}}}},
+		"shares": {
+			{Keys: bson.D{{Key: "slug", Value: 1}}, Options: options.Index().SetUnique(true)},
+			{Keys: bson.D{{Key: "ownerId", Value: 1}, {Key: "createdAt", Value: -1}}},
+			{Keys: bson.D{{Key: "fileId", Value: 1}}},
+		},
+		"audit": {{Keys: bson.D{{Key: "at", Value: 1}}, Options: options.Index().SetExpireAfterSeconds(180 * 24 * 3600)}},
 	}
 	for coll, models := range idx {
 		if _, err := s.DB.Collection(coll).Indexes().CreateMany(ctx, models); err != nil {

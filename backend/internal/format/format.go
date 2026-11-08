@@ -167,3 +167,67 @@ func DecryptChunk(dst io.Writer, src io.Reader, dek []byte, fileID [12]byte, chu
 		have = copy(buf, buf[segLen:have])
 	}
 }
+
+// ParseHeader validates a chunk header and returns its nonce salt.
+func ParseHeader(hdr []byte) ([8]byte, error) {
+	if len(hdr) < HeaderSize || [4]byte(hdr[:4]) != magic || hdr[4] != Version {
+		return [8]byte{}, ErrBadHeader
+	}
+	return [8]byte(hdr[8:16]), nil
+}
+
+// Span maps the plaintext range [off, off+n) of a chunk holding size bytes to
+// the segments that cover it and their location in the encrypted object.
+func Span(size, off, n int64) (first, last uint32, encOff, encLen int64) {
+	first = uint32(off / SegmentSize)
+	last = uint32((off + n - 1) / SegmentSize)
+	encOff = HeaderSize + int64(first)*(SegmentSize+TagSize)
+	end := min(int64(last+1)*SegmentSize, size) // plaintext end of the last segment
+	encLen = end - int64(first)*SegmentSize + int64(last-first+1)*TagSize
+	return
+}
+
+// DecryptSegments reads segments first..last of a chunk (src positioned at
+// segment first), authenticates each one, and writes plaintext bytes
+// [skip, skip+n) of that run to dst. size is the chunk's plaintext length,
+// needed to recognise its final segment.
+func DecryptSegments(dst io.Writer, src io.Reader, dek []byte, fileID [12]byte, chunk uint32, salt [8]byte,
+	size int64, first, last uint32, skip, n int64) error {
+	gcm, err := newGCM(dek)
+	if err != nil {
+		return err
+	}
+	finalSeg := uint32(0)
+	if size > 0 {
+		finalSeg = uint32((size - 1) / SegmentSize)
+	}
+	buf := make([]byte, SegmentSize+TagSize)
+	for seg := first; seg <= last; seg++ {
+		plain := min(size-int64(seg)*SegmentSize, SegmentSize)
+		ct := buf[:plain+TagSize]
+		if _, err := io.ReadFull(src, ct); err != nil {
+			return ErrCorrupt
+		}
+		pt, err := gcm.Open(ct[:0], nonce(salt, seg), ct, aad(fileID, chunk, seg, seg == finalSeg))
+		if err != nil {
+			return ErrCorrupt
+		}
+		if skip >= int64(len(pt)) {
+			skip -= int64(len(pt))
+			continue
+		}
+		pt = pt[skip:]
+		skip = 0
+		if int64(len(pt)) > n {
+			pt = pt[:n]
+		}
+		if _, err := dst.Write(pt); err != nil {
+			return err
+		}
+		n -= int64(len(pt))
+		if n == 0 {
+			return nil
+		}
+	}
+	return nil
+}

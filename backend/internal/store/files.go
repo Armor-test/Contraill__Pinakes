@@ -228,6 +228,9 @@ func (s *Store) TombstoneFile(ctx context.Context, owner, id bson.ObjectID) erro
 		if _, err := s.users().UpdateOne(ctx, bson.M{"_id": owner}, bson.M{"$inc": bson.M{"usedBytes": -e.Size}}); err != nil {
 			return err
 		}
+		if _, err := s.shares().UpdateMany(ctx, bson.M{"fileId": id}, bson.M{"$set": bson.M{"revoked": true}}); err != nil {
+			return err
+		}
 		return s.queueGarbage(ctx, e.Manifest.Chunks, "file deleted")
 	})
 }

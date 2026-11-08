@@ -11,6 +11,8 @@ import (
 
 type Settings struct {
 	RegistrationOpen bool `bson:"registrationOpen" json:"registrationOpen"`
+	// PublicSharing enables share links; off by default (nothing is exposed).
+	PublicSharing bool `bson:"publicSharing" json:"publicSharing"`
 }
 
 const settingsID = "instance"

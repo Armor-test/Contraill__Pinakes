@@ -17,26 +17,34 @@ type Config struct {
 	ClientIPHeader string // e.g. CF-Connecting-IP when behind a trusted proxy
 	DefaultQuota   int64  // bytes for newly registered users
 
-	DataDir      string // persistent app data (master key)
-	PublicURL    string // base URL browsers use; the OAuth redirect is derived from it
+	DataDir string // persistent app data (master key)
+
+	// The three URLs are independent and only affect links and redirects;
+	// changing them never touches stored data, OAuth tokens or keys.
+	AppURL           string // where users open the web UI; optional
+	OAuthRedirectURL string // registered in the Google OAuth client
+	ShareBaseURL     string // base for public share links; optional, falls back to AppURL, then the browser's origin
+
 	GoogleID     string
 	GoogleSecret string
 }
 
 func FromEnv() Config {
 	return Config{
-		Addr:           env("PINAKES_ADDR", ":8080"),
-		MongoURI:       env("PINAKES_MONGO_URI", "mongodb://localhost:27017/?directConnection=true"),
-		MongoDB:        env("PINAKES_MONGO_DB", "pinakes"),
-		WebDir:         os.Getenv("PINAKES_WEB_DIR"),
-		SetupToken:     os.Getenv("PINAKES_SETUP_TOKEN"),
-		CookieSecure:   env("PINAKES_COOKIE_SECURE", "true") != "false",
-		ClientIPHeader: os.Getenv("PINAKES_CLIENT_IP_HEADER"),
-		DefaultQuota:   envInt("PINAKES_DEFAULT_QUOTA_BYTES", 5<<30),
-		DataDir:        env("PINAKES_DATA_DIR", "/data"),
-		PublicURL:      strings.TrimSuffix(env("PINAKES_PUBLIC_URL", "http://localhost:8080"), "/"),
-		GoogleID:       os.Getenv("PINAKES_GOOGLE_CLIENT_ID"),
-		GoogleSecret:   os.Getenv("PINAKES_GOOGLE_CLIENT_SECRET"),
+		Addr:             env("PINAKES_ADDR", ":8080"),
+		MongoURI:         env("PINAKES_MONGO_URI", "mongodb://localhost:27017/?directConnection=true"),
+		MongoDB:          env("PINAKES_MONGO_DB", "pinakes"),
+		WebDir:           os.Getenv("PINAKES_WEB_DIR"),
+		SetupToken:       os.Getenv("PINAKES_SETUP_TOKEN"),
+		CookieSecure:     env("PINAKES_COOKIE_SECURE", "true") != "false",
+		ClientIPHeader:   os.Getenv("PINAKES_CLIENT_IP_HEADER"),
+		DefaultQuota:     envInt("PINAKES_DEFAULT_QUOTA_BYTES", 5<<30),
+		DataDir:          env("PINAKES_DATA_DIR", "/data"),
+		AppURL:           strings.TrimSuffix(os.Getenv("PINAKES_APP_URL"), "/"),
+		OAuthRedirectURL: env("PINAKES_OAUTH_REDIRECT_URL", "http://localhost:8080/api/v1/drive/callback"),
+		ShareBaseURL:     strings.TrimSuffix(os.Getenv("PINAKES_SHARE_BASE_URL"), "/"),
+		GoogleID:         os.Getenv("PINAKES_GOOGLE_CLIENT_ID"),
+		GoogleSecret:     os.Getenv("PINAKES_GOOGLE_CLIENT_SECRET"),
 	}
 }
 

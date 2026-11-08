@@ -91,7 +91,7 @@ func run() error {
 	a.Keys = master
 	var drives storage.Providers = &storage.StaticPool{}
 	if cfg.GoogleID != "" && cfg.GoogleSecret != "" {
-		a.OAuth = drive.OAuthConfig(cfg.GoogleID, cfg.GoogleSecret, cfg.PublicURL+"/api/v1/drive/callback")
+		a.OAuth = drive.OAuthConfig(cfg.GoogleID, cfg.GoogleSecret, cfg.OAuthRedirectURL)
 		a.Pool = &storage.GooglePool{Store: st, Keys: master, OAuth: a.OAuth}
 		drives = a.Pool
 	} else {

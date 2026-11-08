@@ -113,3 +113,42 @@ func TestEncryptRejectsBadInput(t *testing.T) {
 		t.Error("AES-128 key accepted")
 	}
 }
+
+func TestRangeDecryption(t *testing.T) {
+	dek := NewKey()
+	pt := random(3*SegmentSize + 777)
+	ct := encrypt(t, pt, dek, 9)
+	salt, err := ParseHeader(ct[:HeaderSize])
+	if err != nil {
+		t.Fatal(err)
+	}
+	size := int64(len(pt))
+	for _, r := range [][2]int64{
+		{0, 1}, {5, 100}, // inside the first segment
+		{SegmentSize - 10, 20},                // across a segment boundary
+		{SegmentSize, SegmentSize},            // exactly one segment
+		{100, 2*SegmentSize + 50},             // spanning three segments
+		{size - 1, 1}, {3 * SegmentSize, 777}, // the short final segment
+		{0, size}, // everything
+	} {
+		off, n := r[0], r[1]
+		first, last, encOff, encLen := Span(size, off, n)
+		var out bytes.Buffer
+		src := bytes.NewReader(ct[encOff : encOff+encLen])
+		skip := off - int64(first)*SegmentSize
+		if err := DecryptSegments(&out, src, dek, fileID, 9, salt, size, first, last, skip, n); err != nil {
+			t.Fatalf("range %v: %v", r, err)
+		}
+		if !bytes.Equal(out.Bytes(), pt[off:off+n]) {
+			t.Fatalf("range %v: bytes differ", r)
+		}
+	}
+
+	// A tampered segment inside the range is still detected.
+	bad := bytes.Clone(ct)
+	bad[HeaderSize+SegmentSize+TagSize+3] ^= 1
+	first, last, encOff, encLen := Span(size, SegmentSize, 10)
+	if err := DecryptSegments(&bytes.Buffer{}, bytes.NewReader(bad[encOff:encOff+encLen]), dek, fileID, 9, salt, size, first, last, 0, 10); !errors.Is(err, ErrCorrupt) {
+		t.Fatalf("want ErrCorrupt, got %v", err)
+	}
+}

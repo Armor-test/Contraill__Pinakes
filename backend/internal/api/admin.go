@@ -2,6 +2,7 @@ package api
 
 import (
 	"net/http"
+	"strconv"
 
 	"github.com/Contraill/Pinakes/backend/internal/store"
 	"go.mongodb.org/mongo-driver/v2/bson"
@@ -16,10 +17,18 @@ func (s *Server) getSettings(w http.ResponseWriter, r *http.Request, _ *store.Us
 	writeJSON(w, http.StatusOK, st)
 }
 
-func (s *Server) updateSettings(w http.ResponseWriter, r *http.Request, _ *store.User) {
-	var st store.Settings
-	if !readJSON(w, r, &st) {
+func (s *Server) updateSettings(w http.ResponseWriter, r *http.Request, owner *store.User) {
+	st, err := s.Store.GetSettings(r.Context())
+	if err != nil {
+		fail(w, r, err)
 		return
+	}
+	before := st
+	if !readJSON(w, r, &st) { // fields left out of the body keep their value
+		return
+	}
+	if st.PublicSharing != before.PublicSharing {
+		s.audit(r, owner.Username, "settings.public_sharing", strconv.FormatBool(st.PublicSharing), "")
 	}
 	if err := s.Store.SaveSettings(r.Context(), st); err != nil {
 		fail(w, r, err)
@@ -70,4 +79,13 @@ func (s *Server) updateUser(w http.ResponseWriter, r *http.Request, owner *store
 		}
 	}
 	writeJSON(w, http.StatusOK, u)
+}
+
+func (s *Server) listAudit(w http.ResponseWriter, r *http.Request, _ *store.User) {
+	events, err := s.Store.AuditLog(r.Context(), 200)
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, events)
 }

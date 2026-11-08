@@ -1,6 +1,7 @@
 package api
 
 import (
+	"cmp"
 	"errors"
 	"net/http"
 	"regexp"
@@ -41,7 +42,10 @@ func (s *Server) instance(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]bool{"setupRequired": !hasOwner, "registrationOpen": st.RegistrationOpen})
+	writeJSON(w, http.StatusOK, map[string]any{
+		"setupRequired": !hasOwner, "registrationOpen": st.RegistrationOpen,
+		"publicSharing": st.PublicSharing, "shareBaseUrl": cmp.Or(s.Config.ShareBaseURL, s.Config.AppURL),
+	})
 }
 
 func (s *Server) setup(w http.ResponseWriter, r *http.Request) {

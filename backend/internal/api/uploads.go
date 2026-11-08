@@ -1,9 +1,6 @@
 package api
 
 import (
-	"errors"
-	"log/slog"
-	"mime"
 	"net/http"
 	"strconv"
 
@@ -118,18 +115,7 @@ func (s *Server) downloadFile(w http.ResponseWriter, r *http.Request, u *store.U
 		fail(w, r, err)
 		return
 	}
-	h := w.Header()
-	h.Set("Content-Type", "application/octet-stream")
-	h.Set("Content-Length", strconv.FormatInt(f.Size, 10))
-	h.Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": f.Name}))
-	h.Set("Cache-Control", "private, no-store")
-	if err := s.Engine.Download(r.Context(), f, w); err != nil {
-		// Headers are gone; abort so the client sees a truncated, not a corrupt, file.
-		if !errors.Is(err, r.Context().Err()) {
-			slog.ErrorContext(r.Context(), "download failed", "file", f.ID.Hex(), "error", err)
-		}
-		panic(http.ErrAbortHandler)
-	}
+	s.serveContent(w, r, f)
 }
 
 func pathID(w http.ResponseWriter, r *http.Request, name string) (bson.ObjectID, bool) {

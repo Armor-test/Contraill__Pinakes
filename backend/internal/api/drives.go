@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -9,6 +10,7 @@ import (
 
 	"github.com/Contraill/Pinakes/backend/internal/auth"
 	"github.com/Contraill/Pinakes/backend/internal/drive"
+	"github.com/Contraill/Pinakes/backend/internal/keys"
 	"github.com/Contraill/Pinakes/backend/internal/store"
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"golang.org/x/oauth2"
@@ -30,25 +32,18 @@ func (s *Server) listDrives(w http.ResponseWriter, r *http.Request, _ *store.Use
 		fail(w, r, err)
 		return
 	}
-	// Refresh stale quota figures; a failing account keeps its last known values.
-	for i := range accs {
-		a := &accs[i]
-		if s.Pool == nil || a.Status != store.DriveActive || time.Since(a.QuotaCheckedAt) < 5*time.Minute {
-			continue
-		}
-		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
-		if prov, err := s.Pool.Get(ctx, a.ID); err == nil {
-			if q, err := prov.Quota(ctx); err == nil {
-				a.QuotaLimit, a.QuotaUsage, a.QuotaCheckedAt = q.Limit, q.Usage, time.Now().UTC()
-				_ = s.Store.SetDriveQuota(ctx, a.ID, q.Limit, q.Usage)
-			} else if errors.Is(err, drive.ErrAuth) {
-				a.Status = store.DriveAuthRequired
-				_ = s.Store.SetDriveStatus(ctx, a.ID, a.Status)
-			}
-		}
-		cancel()
+	creds, err := s.Store.DrivesWithCredentials(r.Context())
+	if err != nil {
+		fail(w, r, err)
+		return
 	}
-	writeJSON(w, http.StatusOK, accs)
+	for i := range accs {
+		accs[i].HasCredentials = creds[accs[i].ID]
+		if accs[i].Status == store.DriveActive && accs[i].ThrottledUntil.After(time.Now()) {
+			accs[i].Status = store.DriveThrottled
+		}
+	}
+	writeJSON(w, http.StatusOK, accs) // quota figures are refreshed in the background
 }
 
 // connectDrive starts Google's consent flow; the browser comes back to driveCallback.
@@ -66,7 +61,7 @@ func (s *Server) connectDrive(w http.ResponseWriter, r *http.Request, _ *store.U
 	writeJSON(w, http.StatusOK, map[string]string{"url": url})
 }
 
-func (s *Server) driveCallback(w http.ResponseWriter, r *http.Request, _ *store.User) {
+func (s *Server) driveCallback(w http.ResponseWriter, r *http.Request, owner *store.User) {
 	if !s.driveConfigured(w) {
 		return
 	}
@@ -113,12 +108,16 @@ func (s *Server) driveCallback(w http.ResponseWriter, r *http.Request, _ *store.
 		fail(w, r, err)
 		return
 	}
+	if err := s.Engine.RefreshQuota(ctx, acc.ID); err != nil {
+		slog.WarnContext(ctx, "quota read after connect failed", "drive", acc.ID.Hex(), "error", err)
+	}
+	s.audit(r, owner.Username, "drive.connect", email, "")
 	http.Redirect(w, r, "/?drive=connected#/pool", http.StatusSeeOther)
 }
 
 // removeDrive disconnects an account that holds no Pinakes data: deletes the
 // record, removes the empty Pinakes folder and revokes the token at Google.
-func (s *Server) removeDrive(w http.ResponseWriter, r *http.Request, _ *store.User) {
+func (s *Server) removeDrive(w http.ResponseWriter, r *http.Request, owner *store.User) {
 	id, ok := pathID(w, r, "driveId")
 	if !ok {
 		return
@@ -150,6 +149,128 @@ func (s *Server) removeDrive(w http.ResponseWriter, r *http.Request, _ *store.Us
 			}
 		}
 	}
+	s.audit(r, owner.Username, "drive.disconnect", acc.Email, "")
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// updateDrive lets the owner stop (or resume) new uploads to an account; its
+// existing data stays readable either way.
+func (s *Server) updateDrive(w http.ResponseWriter, r *http.Request, owner *store.User) {
+	id, ok := pathID(w, r, "driveId")
+	if !ok {
+		return
+	}
+	var body struct {
+		Disabled bool `json:"disabled"`
+	}
+	if !readJSON(w, r, &body) {
+		return
+	}
+	acc, err := s.Store.Drive(r.Context(), id)
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	next := store.DriveActive
+	if body.Disabled {
+		next = store.DriveDisabled
+	}
+	if err := s.Store.SetDriveStatus(r.Context(), id, next); err != nil {
+		fail(w, r, err)
+		return
+	}
+	if next == store.DriveActive { // may land on FULL or AUTH_REQUIRED
+		_ = s.Engine.RefreshQuota(r.Context(), id)
+	}
+	s.audit(r, owner.Username, "drive."+map[bool]string{true: "disable", false: "enable"}[body.Disabled], acc.Email, "")
+	acc, err = s.Store.Drive(r.Context(), id)
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, acc)
+}
+
+type driveCredentials struct {
+	Email    string `json:"email"`
+	Password string `json:"password"`
+	Note     string `json:"note"`
+}
+
+// saveCredentials stores optional Google sign-in details for the owner's
+// reference. Pinakes never uses them to access Drive (OAuth does that).
+func (s *Server) saveCredentials(w http.ResponseWriter, r *http.Request, owner *store.User) {
+	id, ok := pathID(w, r, "driveId")
+	if !ok {
+		return
+	}
+	var c driveCredentials
+	if !readJSON(w, r, &c) {
+		return
+	}
+	if len(c.Email) > 320 || len(c.Password) > 1024 || len(c.Note) > 4000 {
+		writeError(w, http.StatusBadRequest, "invalid_request")
+		return
+	}
+	b, _ := json.Marshal(c)
+	if err := s.Store.SetDriveCredentials(r.Context(), id, s.Keys.Seal(keys.PurposeVault, id.Hex(), b)); err != nil {
+		fail(w, r, err)
+		return
+	}
+	s.audit(r, owner.Username, "vault.update", id.Hex(), "")
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// revealCredentials requires the owner's password again and is audited.
+func (s *Server) revealCredentials(w http.ResponseWriter, r *http.Request, owner *store.User) {
+	id, ok := pathID(w, r, "driveId")
+	if !ok {
+		return
+	}
+	var body struct {
+		Password string `json:"password"`
+	}
+	if !readJSON(w, r, &body) {
+		return
+	}
+	if !s.limiter.Allow("reveal-user:" + owner.ID.Hex()) {
+		writeError(w, http.StatusTooManyRequests, "rate_limited")
+		return
+	}
+	if ok, err := auth.VerifyPassword(body.Password, owner.PasswordHash); err != nil || !ok {
+		s.audit(r, owner.Username, "vault.reveal_failed", id.Hex(), "")
+		writeError(w, http.StatusUnauthorized, "invalid_credentials")
+		return
+	}
+	sealed, err := s.Store.DriveCredentials(r.Context(), id)
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	b, err := s.Keys.Open(keys.PurposeVault, id.Hex(), sealed)
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	var c driveCredentials
+	if err := json.Unmarshal(b, &c); err != nil {
+		fail(w, r, err)
+		return
+	}
+	s.audit(r, owner.Username, "vault.reveal", id.Hex(), "")
+	writeJSON(w, http.StatusOK, c)
+}
+
+func (s *Server) deleteCredentials(w http.ResponseWriter, r *http.Request, owner *store.User) {
+	id, ok := pathID(w, r, "driveId")
+	if !ok {
+		return
+	}
+	if err := s.Store.DeleteDriveCredentials(r.Context(), id); err != nil {
+		fail(w, r, err)
+		return
+	}
+	s.audit(r, owner.Username, "vault.delete", id.Hex(), "")
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -181,6 +302,7 @@ func (s *Server) recoveryExport(w http.ResponseWriter, r *http.Request, owner *s
 	bundle["masterKey"] = s.Keys.Export()
 	bundle["keyCheck"] = s.Keys.Check()
 	slog.WarnContext(r.Context(), "recovery bundle exported", "by", owner.Username)
+	s.audit(r, owner.Username, "recovery.export", "", "")
 	w.Header().Set("Content-Disposition", `attachment; filename="pinakes-recovery-`+time.Now().UTC().Format("20060102-150405")+`.json"`)
 	writeJSON(w, http.StatusOK, bundle)
 }

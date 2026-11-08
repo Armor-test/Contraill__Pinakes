@@ -29,12 +29,14 @@ type Server struct {
 	Pool   *storage.GooglePool // nil when Google OAuth is not configured
 	OAuth  *oauth2.Config
 	// SetupToken authorizes creating the first Owner; empty once an owner exists.
-	SetupToken string
-	limiter    *auth.Limiter
+	SetupToken    string
+	limiter       *auth.Limiter // login/setup/register/unlock attempts
+	publicLimiter *auth.Limiter // all unauthenticated share traffic
 }
 
 func New(cfg config.Config, st *store.Store, setupToken string) *Server {
-	return &Server{Store: st, Config: cfg, SetupToken: setupToken, limiter: auth.NewLimiter(10, 15*time.Minute)}
+	return &Server{Store: st, Config: cfg, SetupToken: setupToken,
+		limiter: auth.NewLimiter(10, 15*time.Minute), publicLimiter: auth.NewLimiter(300, time.Minute)}
 }
 
 // Routes lists every API route; contract_test.go checks each one exists in
@@ -70,6 +72,21 @@ func (s *Server) Routes() map[string]http.HandlerFunc {
 		"DELETE /api/v1/admin/drives/{driveId}": s.ownerOnly(s.removeDrive),
 		"GET /api/v1/drive/callback":            s.ownerOnly(s.driveCallback),
 		"POST /api/v1/admin/recovery-export":    s.ownerOnly(s.recoveryExport),
+		"PATCH /api/v1/admin/drives/{driveId}":  s.ownerOnly(s.updateDrive),
+		"GET /api/v1/admin/audit":               s.ownerOnly(s.listAudit),
+
+		"PUT /api/v1/admin/drives/{driveId}/credentials":         s.ownerOnly(s.saveCredentials),
+		"POST /api/v1/admin/drives/{driveId}/credentials/reveal": s.ownerOnly(s.revealCredentials),
+		"DELETE /api/v1/admin/drives/{driveId}/credentials":      s.ownerOnly(s.deleteCredentials),
+
+		"POST /api/v1/shares":             s.withUser(s.createShare),
+		"GET /api/v1/shares":              s.withUser(s.listShares),
+		"DELETE /api/v1/shares/{shareId}": s.withUser(s.revokeShare),
+
+		"GET /api/v1/public/shares/{slug}":          s.publicShareInfo,
+		"POST /api/v1/public/shares/{slug}/unlock":  s.unlockShare,
+		"GET /api/v1/public/shares/{slug}/content":  s.publicShareContent,
+		"HEAD /api/v1/public/shares/{slug}/content": s.publicShareContent,
 	}
 }
 

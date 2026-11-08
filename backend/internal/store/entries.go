@@ -36,6 +36,9 @@ type Entry struct {
 	ChildCount int64     `bson:"childCount" json:"-"`
 	CreatedAt  time.Time `bson:"createdAt" json:"createdAt"`
 	Manifest   *Manifest `bson:"manifest,omitempty" json:"-"` // files only
+	// Available is set in listings: false when a chunk sits on an account that
+	// cannot be read right now (missing or needs sign-in). Never stored.
+	Available *bool `bson:"-" json:"available,omitempty"`
 }
 
 func (s *Store) entries() *mongo.Collection { return s.DB.Collection("entries") }

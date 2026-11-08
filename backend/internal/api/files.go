@@ -19,6 +19,25 @@ func (s *Server) listFiles(w http.ResponseWriter, r *http.Request, u *store.User
 		fail(w, r, err)
 		return
 	}
+	drives, err := s.Store.ListDrives(r.Context())
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	readable := map[bson.ObjectID]bool{}
+	for _, d := range drives {
+		readable[d.ID] = d.Status != store.DriveAuthRequired
+	}
+	// Files with a chunk on an unreadable account stay listed, marked unavailable.
+	for i := range entries {
+		if m := entries[i].Manifest; m != nil {
+			ok := true
+			for _, c := range m.Chunks {
+				ok = ok && readable[c.DriveID]
+			}
+			entries[i].Available = &ok
+		}
+	}
 	writeJSON(w, http.StatusOK, entries)
 }
 

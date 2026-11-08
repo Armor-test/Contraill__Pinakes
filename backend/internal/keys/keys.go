@@ -28,6 +28,7 @@ const (
 	PurposeDEK   Purpose = "pinakes/dek-wrap/v1"
 	PurposeToken Purpose = "pinakes/oauth-token/v1"
 	PurposeVault Purpose = "pinakes/credential-vault/v1"
+	PurposeShare Purpose = "pinakes/share-unlock/v1" // HMAC for share unlock cookies
 )
 
 var ErrDecrypt = errors.New("keys: decryption failed (wrong master key or tampered data)")
@@ -94,6 +95,13 @@ func (m *Master) derive(p Purpose) []byte {
 		panic(err) // only fails for absurd lengths
 	}
 	return k
+}
+
+// MAC authenticates msg with the purpose's derived key (hex HMAC-SHA256).
+func (m *Master) MAC(p Purpose, msg string) string {
+	mac := hmac.New(sha256.New, m.derive(p))
+	mac.Write([]byte(msg))
+	return hex.EncodeToString(mac.Sum(nil))
 }
 
 // Seal encrypts plaintext for purpose p, bound to id. Output: nonce || ciphertext.

@@ -46,6 +46,8 @@ paths:
                 properties:
                   setupRequired: { type: boolean }
                   registrationOpen: { type: boolean }
+                  publicSharing: { type: boolean }
+                  shareBaseUrl: { type: string, description: "Empty: build share links from the browser's origin" }
 
   /api/v1/setup:
     post:
@@ -222,9 +224,12 @@ paths:
       summary: Download file content
       parameters:
         - { name: fileId, in: path, required: true, schema: { type: string } }
+        - { $ref: "#/components/parameters/Range" }
       responses:
-        "200": { description: "Full plaintext stream; Range support arrives in M3", content: { application/octet-stream: {} } }
+        "200": { description: Full plaintext stream (sandboxed attachment), content: { application/octet-stream: {} } }
+        "206": { description: Requested byte range, content: { application/octet-stream: {} } }
         "404": { $ref: "#/components/responses/Error" }
+        "416": { $ref: "#/components/responses/Error" }
 
   /api/v1/uploads:
     post:
@@ -346,6 +351,27 @@ paths:
         "204": { description: Disconnected }
         "404": { $ref: "#/components/responses/Error" }
         "409": { $ref: "#/components/responses/Error" }
+    patch:
+      operationId: updateDrive
+      summary: Stop or resume new uploads to an account (its data stays readable) (Owner)
+      parameters:
+        - { name: driveId, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [disabled]
+              properties:
+                disabled: { type: boolean }
+      responses:
+        "200":
+          description: Updated account
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DriveAccount" }
+        "404": { $ref: "#/components/responses/Error" }
 
   /api/v1/drive/callback:
     get:
@@ -381,7 +407,200 @@ paths:
         "401": { $ref: "#/components/responses/Error" }
         "429": { $ref: "#/components/responses/Error" }
 
+  /api/v1/admin/drives/{driveId}/credentials:
+    put:
+      operationId: saveDriveCredentials
+      summary: Store optional Google sign-in details (encrypted; never used for Drive access) (Owner)
+      parameters:
+        - { name: driveId, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/DriveCredentials" }
+      responses:
+        "204": { description: Saved }
+        "404": { $ref: "#/components/responses/Error" }
+    delete:
+      operationId: deleteDriveCredentials
+      summary: Forget saved sign-in details (Owner)
+      parameters:
+        - { name: driveId, in: path, required: true, schema: { type: string } }
+      responses:
+        "204": { description: Deleted }
+
+  /api/v1/admin/drives/{driveId}/credentials/reveal:
+    post:
+      operationId: revealDriveCredentials
+      summary: Show saved sign-in details; requires the owner password and is audited (Owner)
+      parameters:
+        - { name: driveId, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [password]
+              properties:
+                password: { type: string, format: password }
+      responses:
+        "200":
+          description: Plaintext details
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DriveCredentials" }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+
+  /api/v1/admin/audit:
+    get:
+      operationId: listAudit
+      summary: Latest 200 security events (Owner)
+      responses:
+        "200":
+          description: Events, newest first
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/AuditEvent" }
+
+  /api/v1/shares:
+    get:
+      operationId: listShares
+      summary: Your active share links
+      responses:
+        "200":
+          description: Shares
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/Share" }
+    post:
+      operationId: createShare
+      summary: Create a public link to one of your files (needs public sharing enabled)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [fileId]
+              properties:
+                fileId: { type: string }
+                password: { type: string, format: password }
+                expiresAt: { type: string, format: date-time }
+                maxDownloads: { type: integer, minimum: 0, description: 0 = unlimited }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Share" }
+        "400": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /api/v1/shares/{shareId}:
+    delete:
+      operationId: revokeShare
+      summary: Revoke one of your share links
+      parameters:
+        - { name: shareId, in: path, required: true, schema: { type: string } }
+      responses:
+        "204": { description: Revoked }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /api/v1/public/shares/{slug}:
+    get:
+      operationId: publicShareInfo
+      summary: Public link details; name and size only once unlocked
+      security: []
+      parameters:
+        - { $ref: "#/components/parameters/Slug" }
+      responses:
+        "200":
+          description: Share details
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [hasPassword, unlocked]
+                properties:
+                  hasPassword: { type: boolean }
+                  unlocked: { type: boolean }
+                  expiresAt: { type: [string, "null"], format: date-time }
+                  downloadsLeft: { type: integer }
+                  name: { type: string }
+                  size: { type: integer, format: int64 }
+        "404": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+
+  /api/v1/public/shares/{slug}/unlock:
+    post:
+      operationId: unlockShare
+      summary: Check the link password; sets a one-hour cookie scoped to this link
+      security: []
+      parameters:
+        - { $ref: "#/components/parameters/Slug" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                password: { type: string, format: password }
+      responses:
+        "204": { description: Unlocked }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+
+  /api/v1/public/shares/{slug}/content:
+    get:
+      operationId: publicShareContent
+      summary: Download a shared file; a request starting at byte 0 uses one download
+      security: []
+      parameters:
+        - { $ref: "#/components/parameters/Slug" }
+        - { $ref: "#/components/parameters/Range" }
+      responses:
+        "200": { description: File (sandboxed attachment), content: { application/octet-stream: {} } }
+        "206": { description: Byte range, content: { application/octet-stream: {} } }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "410": { $ref: "#/components/responses/Error" }
+        "416": { $ref: "#/components/responses/Error" }
+    head:
+      operationId: publicShareContentHead
+      summary: Headers of a shared file download (does not use a download)
+      security: []
+      parameters:
+        - { $ref: "#/components/parameters/Slug" }
+        - { $ref: "#/components/parameters/Range" }
+      responses:
+        "200": { description: Headers only }
+        "206": { description: Headers only }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+
 components:
+  parameters:
+    Range:
+      name: Range
+      in: header
+      description: "Single byte range, e.g. bytes=0-1023, bytes=1024- or bytes=-500"
+      schema: { type: string }
+    Slug:
+      name: slug
+      in: path
+      required: true
+      schema: { type: string }
+
   securitySchemes:
     session:
       type: apiKey
@@ -428,6 +647,7 @@ components:
       type: object
       properties:
         registrationOpen: { type: boolean }
+        publicSharing: { type: boolean, description: "Off by default; enables share links" }
     User:
       type: object
       required: [id, username, role, disabled, quotaBytes, usedBytes]
@@ -450,13 +670,47 @@ components:
         size: { type: integer, format: int64 }
         createdAt: { type: string, format: date-time }
         parentId: { type: [string, "null"] }
+        available: { type: boolean, description: "Files only: false when a chunk is on an account that cannot be read now" }
+    DriveCredentials:
+      type: object
+      properties:
+        email: { type: string }
+        password: { type: string, format: password }
+        note: { type: string }
+    AuditEvent:
+      type: object
+      required: [id, at, actor, action]
+      properties:
+        id: { type: string }
+        at: { type: string, format: date-time }
+        actor: { type: string }
+        action: { type: string }
+        target: { type: string }
+        ip: { type: string }
+        detail: { type: string }
+    Share:
+      type: object
+      required: [id, slug, fileId, fileName, hasPassword, maxDownloads, downloads]
+      properties:
+        id: { type: string }
+        slug: { type: string }
+        fileId: { type: string }
+        fileName: { type: string }
+        hasPassword: { type: boolean }
+        expiresAt: { type: [string, "null"], format: date-time }
+        maxDownloads: { type: integer, description: 0 = unlimited }
+        downloads: { type: integer }
+        createdAt: { type: string, format: date-time }
     DriveAccount:
       type: object
       required: [id, email, status]
       properties:
         id: { type: string }
         email: { type: string }
-        status: { type: string, enum: [ACTIVE, AUTH_REQUIRED, DISABLED] }
+        status: { type: string, enum: [ACTIVE, FULL, THROTTLED, AUTH_REQUIRED, DISABLED] }
+        reservedBytes: { type: integer, format: int64, description: Held by chunk uploads in flight }
+        throttledUntil: { type: string, format: date-time }
+        hasCredentials: { type: boolean, description: "Saved sign-in details exist (never returned here)" }
         objects: { type: integer, description: Pinakes chunk objects on this account }
         storedBytes: { type: integer, format: int64, description: Bytes Pinakes stores on this account }
         quotaLimit: { type: integer, format: int64, description: "Google total, 0 = unlimited/unknown" }

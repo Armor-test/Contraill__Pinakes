@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react'
-import { api, errorText, formatBytes, type User } from '../api'
+import { api, errorText, formatBytes, type AuditEvent, type Instance, type User } from '../api'
 import { languages, useI18n, type Lang } from '../i18n'
 import { Bar, Icon, toneFor } from '../ui'
 
@@ -98,7 +98,7 @@ export function Users({ me }: { me: User }) {
   )
 }
 
-export function Settings({ me }: { me: User }) {
+export function Settings({ me, onInstanceChange, shareBase }: { me: User; onInstanceChange: (p: Partial<Instance>) => void; shareBase: string }) {
   const { t, lang, setLang } = useI18n()
   return (
     <>
@@ -118,38 +118,94 @@ export function Settings({ me }: { me: User }) {
           </select>
         </label>
       </section>
-      {me.role === 'OWNER' && <InstanceSettings />}
+      {me.role === 'OWNER' && <InstanceSettings onInstanceChange={onInstanceChange} shareBase={shareBase} />}
       {me.role === 'OWNER' && <RecoveryExport />}
+      {me.role === 'OWNER' && <AuditLog />}
     </>
   )
 }
 
-function InstanceSettings() {
+type InstanceFlags = { registrationOpen: boolean; publicSharing: boolean }
+
+function InstanceSettings({ onInstanceChange, shareBase }: { onInstanceChange: (p: Partial<Instance>) => void; shareBase: string }) {
   const { t } = useI18n()
-  const [open, setOpen] = useState<boolean | null>(null)
+  const [st, setSt] = useState<InstanceFlags | null>(null)
   const [error, setError] = useState('')
 
   useEffect(() => {
-    api<{ registrationOpen: boolean }>('GET', '/admin/settings').then((s) => setOpen(s.registrationOpen), (e) => setError(errorText(e, t)))
+    api<InstanceFlags>('GET', '/admin/settings').then(setSt, (e) => setError(errorText(e, t)))
   }, [t])
 
-  async function toggle(next: boolean) {
+  // Optimistic: the checkbox flips immediately and reverts if saving fails.
+  async function change(patch: Partial<InstanceFlags>) {
+    const prev = st
+    setSt((s) => (s ? { ...s, ...patch } : s))
     try {
-      setOpen((await api<{ registrationOpen: boolean }>('PATCH', '/admin/settings', { registrationOpen: next })).registrationOpen)
+      const next = await api<InstanceFlags>('PATCH', '/admin/settings', patch)
+      setSt(next)
+      onInstanceChange(next)
+      setError('')
     } catch (e) {
+      setSt(prev)
       setError(errorText(e, t))
     }
   }
 
   return (
+    <>
+      <section className="card">
+        <div className="card-head"><h2>{t('settings.instance')}</h2></div>
+        {error && <p role="alert">{error}</p>}
+        {st && (
+          <label className="check">
+            <input type="checkbox" checked={st.registrationOpen} onChange={(e) => change({ registrationOpen: e.target.checked })} />
+            {t('settings.registration')}
+          </label>
+        )}
+      </section>
+      <section className="card">
+        <div className="card-head"><h2>{t('settings.sharing')}</h2></div>
+        {st && (
+          <label className="check">
+            <input type="checkbox" checked={st.publicSharing} onChange={(e) => change({ publicSharing: e.target.checked })} />
+            {t('settings.sharingToggle')}
+          </label>
+        )}
+        <p className="muted" style={{ margin: '10px 0 0', maxWidth: '70ch', fontSize: 12.5 }}>
+          {t('settings.sharingNote', { base: shareBase || location.origin })}
+        </p>
+      </section>
+    </>
+  )
+}
+
+function AuditLog() {
+  const { t, lang } = useI18n()
+  const [events, setEvents] = useState<AuditEvent[] | null>(null)
+  useEffect(() => {
+    api<AuditEvent[]>('GET', '/admin/audit').then(setEvents, () => setEvents([]))
+  }, [])
+  const date = new Intl.DateTimeFormat(lang, { dateStyle: 'short', timeStyle: 'medium' })
+  return (
     <section className="card">
-      <div className="card-head"><h2>{t('settings.instance')}</h2></div>
-      {error && <p role="alert">{error}</p>}
-      {open !== null && (
-        <label className="check">
-          <input type="checkbox" checked={open} onChange={(e) => toggle(e.target.checked)} />
-          {t('settings.registration')}
-        </label>
+      <div className="card-head"><h2>{t('settings.audit')}</h2></div>
+      {events && events.length === 0 && <p className="muted">{t('settings.auditEmpty')}</p>}
+      {events && events.length > 0 && (
+        <div className="table-wrap" style={{ maxHeight: 360, overflowY: 'auto' }}>
+          <table>
+            <tbody>
+              {events.map((e) => (
+                <tr key={e.id}>
+                  <td className="dim">{date.format(new Date(e.at))}</td>
+                  <td><span className="pill">{e.action}</span></td>
+                  <td>{e.actor}</td>
+                  <td className="dim">{e.target}{e.detail ? ` · ${e.detail}` : ''}</td>
+                  <td className="dim hide-sm">{e.ip}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       )}
     </section>
   )

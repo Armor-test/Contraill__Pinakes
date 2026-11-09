@@ -3,11 +3,12 @@ import { api, errorText, formatBytes, type Entry, type User } from '../api'
 import { useI18n } from '../i18n'
 import { Bar, Icon } from '../ui'
 import { uploadFile } from '../upload'
+import { ShareForm } from './Shares'
 
 type Crumb = { id: string | null; name: string }
 type Job = { key: number; name: string; sent: number; total: number; state: 'queued' | 'running' | 'done' | 'error'; error?: string }
 
-export function Files({ me, onChange, setCrumbs }: { me: User; onChange: () => void; setCrumbs: (n: ReactNode) => void }) {
+export function Files({ me, onChange, setCrumbs, shareBase, sharing }: { me: User; onChange: () => void; setCrumbs: (n: ReactNode) => void; shareBase: string; sharing: boolean }) {
   const { t, lang } = useI18n()
   const [path, setPath] = useState<Crumb[]>([{ id: null, name: '' }])
   const [entries, setEntries] = useState<Entry[] | null>(null)
@@ -15,6 +16,7 @@ export function Files({ me, onChange, setCrumbs }: { me: User; onChange: () => v
   const [version, setVersion] = useState(0)
   const [jobs, setJobs] = useState<Job[]>([])
   const [dragging, setDragging] = useState(false)
+  const [sharingFile, setSharingFile] = useState<Entry | null>(null)
   const input = useRef<HTMLInputElement>(null)
   const abort = useRef<AbortController | null>(null)
   const queue = useRef<{ key: number; file: File; folder: string | null }[]>([])
@@ -127,6 +129,7 @@ export function Files({ me, onChange, setCrumbs }: { me: User; onChange: () => v
       </div>
 
       {error && <p role="alert">{error}</p>}
+      {sharingFile && <ShareForm key={sharingFile.id} file={sharingFile} base={shareBase} onDone={() => {}} onClose={() => setSharingFile(null)} />}
 
       {jobs.length > 0 && (
         <section className="card uploads" aria-live="polite">
@@ -177,13 +180,19 @@ export function Files({ me, onChange, setCrumbs }: { me: User; onChange: () => v
                       ) : (
                         <span>{e.name}</span>
                       )}
+                      {e.available === false && <span className="pill danger" title={t('files.unavailableHint')}>{t('files.unavailable')}</span>}
                     </div>
                   </td>
                   <td className="num">{e.kind === 'file' ? formatBytes(e.size) : '—'}</td>
                   <td className="dim hide-sm">{date.format(new Date(e.createdAt))}</td>
                   <td>
                     <div className="row-actions">
-                      {e.kind === 'file' && (
+                      {e.kind === 'file' && sharing && (
+                        <button className="btn ghost icon" onClick={() => setSharingFile(e)} aria-label={t('shares.share', { name: e.name })} title={t('shares.share', { name: e.name })}>
+                          <Icon name="share" />
+                        </button>
+                      )}
+                      {e.kind === 'file' && e.available !== false && (
                         <a className="btn ghost icon" href={`/api/v1/files/${e.id}/content`} download={e.name} aria-label={t('files.download', { name: e.name })} title={t('files.download', { name: e.name })}>
                           <Icon name="download" />
                         </a>

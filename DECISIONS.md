@@ -81,3 +81,41 @@ Master key'in HMAC parmak izi DB'de saklanır. Sunucu farklı bir anahtarla baş
 **Silme ve GC.** Dosya silindiğinde tombstone yazılır ve chunk'ları `garbage` kuyruğuna alınır; upload iptali ve süresi geçen upload'lar da aynı kuyruğu kullanır. GC kuyruğu idempotent biçimde boşaltır: Drive'da bulunamayan nesne silinmiş sayılır, başarısız silmeler sonraki turda yeniden denenir.
 
 **Bilinen sınır.** Drive'a yüklenen ama DB kaydı oluşmadan süreç çökerse nesne yetim kalır. Bunu M4'teki orphan taraması (Drive klasörü ile DB'nin karşılaştırılması) temizleyecek.
+
+## D-008 — Domain opsiyonel, internete açılma varsayılan olarak kapalı (2026-11-09)
+
+**Karar.** Tüm temel işlevler (çoklu Drive havuzu, kota, dosya aktarımı, paylaşım) domain, reverse proxy veya internete açık bir servis olmadan LAN ya da Tailscale üzerinde çalışır. Her kurulum kendi Google OAuth istemcisini getirir; kodda hiçbir varsayılan kimlik bilgisi yoktur (`docs/GOOGLE_OAUTH_SETUP.md`).
+
+- Üç URL birbirinden bağımsızdır: `PINAKES_APP_URL`, `PINAKES_OAUTH_REDIRECT_URL` ve `PINAKES_SHARE_BASE_URL`. Hiçbiri DB'ye, chunk formatına, AAD'ye veya anahtarlara girmez. Google refresh token'ları redirect URI'ye değil istemciye bağlı olduğu için domain değişikliği yalnız bu ayarları ve OAuth istemcisindeki redirect listesini değiştirmek demektir.
+- Drive bağlamak için varsayılan yol `localhost` SSH tünelidir, çünkü Google `http://` dönüşünü yalnız localhost'a kabul eder.
+- Public paylaşım varsayılan olarak **kapalıdır** (`settings.publicSharing`). Açıldığında linkler, sunucuya erişilebilen her yerde (LAN/Tailscale) çalışır. İnternete açmak (Cloudflare Tunnel/Access) ayrı ve bilinçli bir operatör kararıdır; Pinakes kendisi hiçbir şeyi dışarı açmaz.
+- İleride `pinakes.example.com` gibi bir alan adı eklendiğinde yalnız yönetim paneli Cloudflare Access arkasına alınabilir ve yalnız `/s/*` ile `/api/v1/public/*` yolları dışarı açılabilir; uygulama tarafında ek değişiklik gerekmez.
+
+## D-009 — Havuz yerleşimi ve fiziksel rezervasyon (2026-11-09)
+
+- **Yerleşim:** her chunk, `(Google kullanımı + henüz yansımamış yazımlar + rezervasyonlar + chunk) / limit` oranı en düşük olan hesaba gider (projected fill ratio). Limit bildirmeyen hesaplar boş sayılır.
+- **Rezervasyon:** `ReserveOnDrive` tek belge üzerinde koşullu `$inc` yapar. Hesap ACTIVE ve throttle dışı olmalı, kalan alan da `256 MiB` headroom'u karşılamalıdır. Paralel upload'lar aynı boş alanı iki kez kullanamaz (testli). Rezervasyon chunk saklanınca `unaccountedBytes`'a dönüşür; bir sonraki kota okumasında Google'ın rakamına katılır ve sıfırlanır.
+- **Durumlar:**
+  - FULL: Google `storageQuotaExceeded` döndürdüğünde veya kota okuması headroom'u aştığında.
+  - THROTTLED: rate limit sonrası üstel backoff (30 sn → 15 dk); türetilmiş bir durumdur.
+  - AUTH_REQUIRED: token geçersiz.
+  - DISABLED: owner yeni yüklemeleri durdurmuştur; veri okunmaya devam eder.
+
+  Sorunlu hesaplar yalnız yeni yerleşimden çıkar. Okuma hiçbir zaman engellenmez. Okunamayan hesaptaki dosyalar gizlenmez, `available: false` olarak listelenir.
+- **Eşzamanlılık:** hesap başına en fazla 2 eşzamanlı chunk upload'ı vardır (bellek ve Google rate limit dostu).
+- **Upload istemcisi:** yeniden deneme yalnız geçici hatalarda yapılır (ağ, `drive_rate_limited`, 500/502/504). Sunucu bir sonraki denemede başka bir hesap seçer.
+- Yeni bir hesap eklemek yalnız yeni yüklemelerin dağılımını değiştirir; mevcut chunk'lar taşınmaz (M4'teki rebalance hariç).
+
+## D-010 — Paylaşım, Range okuma ve giriş bilgisi kasası (2026-11-09)
+
+- **Range:** tek aralık desteklenir (`bytes=a-b`, `a-`, `-n`); çoklu aralık istekleri tam yanıtla karşılanır. Tam chunk'lar tek istekle çekilip SHA-256 ile doğrulanır. Kısmi chunk'larda yalnız header (salt) ve aralığı kapsayan segmentler Drive'dan istenir ve her biri AES-GCM ile doğrulanır.
+- **İçerik yanıtları:** her zaman `attachment`, `Content-Security-Policy: sandbox` ve `nosniff` ile gönderilir; yüklenen HTML Pinakes origin'inde çalışamaz.
+- **Paylaşım linki:**
+  - Slug 10 karakter base62'dir (~59 bit) ve IP başına dakikada 300 istekle sınırlıdır.
+  - Ölü linklerin hepsi aynı 404'ü döndürür (iptal, süre, dosya silindi, sahibi devre dışı, paylaşım kapalı); neden sızmaz.
+  - Parola Argon2id ile saklanır. Kilit açma çerezi `HMAC(share-unlock key, shareID|exp)` olup yalnız o linkin yoluna kapsamlıdır ve 1 saat geçerlidir. Kilit açılmadan dosya adı ve boyutu gösterilmez.
+  - İndirme limiti, byte 0'dan başlayan isteklerde atomik koşullu `$inc` ile tüketilir (12 eşzamanlı istekle test edildi). Aynı indirmenin sonraki Range parçaları limit dışıdır.
+  - Dosya silinince linkleri iptal edilir. Public indirmeler ve başarısız kilit açma denemeleri audit log'a yazılır.
+- **Kasa:** `drive_credentials` koleksiyonunda `keys.PurposeVault` ile, drive ID'ye bağlı olarak şifreli tutulur. Listelerde yalnız `hasCredentials` görünür; kurtarma export'una girmez. Görüntülemek owner parolası ister, rate-limit'lidir ve audit'lenir. Hesap kaldırılınca silinir. Pinakes bu bilgileri Drive erişimi için **asla** kullanmaz.
+- **Audit log:** `audit` koleksiyonunda 180 gün TTL ile tutulur; owner Settings'te son 200 olayı görür.
+- **Test ortamı:** `PINAKES_FAKE_DRIVE=1` yalnız E2E yığınları içindir. Bellek içi tek bir Drive oluşturur ve açılışta yüksek sesle uyarır.

@@ -100,7 +100,9 @@ button, input, select { font: inherit; color: inherit; }
 .legend span { display: inline-flex; align-items: center; gap: 6px; }
 .legend i { width: 9px; height: 9px; border-radius: 2px; display: inline-block; }
 
-.drives { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; }
+.drives { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 12px; }
+.drive-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.drive-actions .push { margin-left: auto; }
 .drive { background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius); padding: 14px; display: grid; gap: 12px; }
 .drive.bad { border-color: color-mix(in srgb, var(--danger) 50%, var(--border)); }
 .drive-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; min-width: 0; }
@@ -183,3 +185,10 @@ label.check { display: inline-flex; align-items: center; gap: 8px; cursor: point
 @media (prefers-reduced-motion: no-preference) {
   .bar .fill { transition: width .4s ease; }
 }
+
+.vault { display: grid; gap: 8px; width: 100%; }
+.vault p { margin: 0; font-size: 12.5px; }
+.vault-form { display: grid; gap: 8px; }
+.share-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; align-items: end; }
+.link-field { flex-wrap: nowrap; }
+.link-field input { min-width: 0; font-size: 12.5px; }

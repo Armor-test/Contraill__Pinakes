@@ -2,14 +2,19 @@
 
 Self-hosted, multi-user file storage that pools several Google Drive accounts into one encrypted store. Files are split into 64 MiB chunks and encrypted on your server (AES-256-GCM) before they ever reach Google. Each Drive only ever sees opaque `.pnk` objects.
 
-> **Status:** early development (milestone M2: encrypted storage on a single Drive). Keep a copy of anything you store here somewhere else.
+> **Status:** early development (milestone M3: multi-Drive pool and sharing). Keep a copy of anything you store here somewhere else.
+
+Pinakes needs **no domain, reverse proxy or internet exposure**. Run it on a home server (CasaOS works well) and use it over your LAN or Tailscale. A domain with HTTPS can be added later without touching stored data.
 
 ## Features so far
 
 - Multi-user accounts: a one-time setup token creates the first owner, registration is closed by default, and every user has a personal quota.
 - Encrypted, resumable chunked uploads with end-to-end SHA-256 verification, plus verified downloads.
 - Google Drive connection over OAuth with the narrow `drive.file` scope. Pinakes can only see files it created.
-- Garbage collection for deleted files and abandoned uploads.
+- A storage pool of any number of Drive accounts: chunks go to the account with the lowest projected fill ratio, physical space is reserved atomically, and full, throttled or signed-out accounts are routed around.
+- Share links (off by default): optional password, expiry and download limit, with HTTP Range so videos can seek.
+- Optional encrypted vault for each Drive's sign-in details. Revealing them needs the owner password and is logged.
+- Garbage collection for deleted files and abandoned uploads, plus a security log.
 - Recovery bundle export (master key and metadata), protected by the owner's password.
 - Web UI in English, with Turkish selectable in Settings.
 
@@ -55,23 +60,25 @@ For backend-only work you can also run `cd backend && go run ./cmd/pinakes` with
 | `PINAKES_MONGO_DB` | `pinakes` | |
 | `PINAKES_DATA_DIR` | `/data` | holds `master.key`; **back it up** (Settings → Recovery bundle) |
 | `PINAKES_WEB_DIR` | empty | built SPA to serve |
-| `PINAKES_PUBLIC_URL` | `http://localhost:8080` | base URL browsers use; the OAuth redirect is derived from it |
+| `PINAKES_APP_URL` | empty | where users open the UI (optional; used as the default share link base) |
+| `PINAKES_OAUTH_REDIRECT_URL` | `http://localhost:8080/api/v1/drive/callback` | must match the OAuth client |
+| `PINAKES_SHARE_BASE_URL` | empty | base for share links; empty uses `PINAKES_APP_URL`, then the browser's address |
 | `PINAKES_GOOGLE_CLIENT_ID` / `_SECRET` | empty | enables connecting Drives |
 | `PINAKES_SETUP_TOKEN` | random, logged at start | one-time token for creating the owner |
 | `PINAKES_COOKIE_SECURE` | `true` | set to `false` only for plain-HTTP LAN access |
 | `PINAKES_CLIENT_IP_HEADER` | empty | e.g. `CF-Connecting-IP` behind Cloudflare |
 | `PINAKES_DEFAULT_QUOTA_BYTES` | `5368709120` (5 GiB) | quota for newly registered users |
+| `PINAKES_FAKE_DRIVE` | empty | `1` = in-memory test Drive for E2E stacks; **never in production** |
+
+The three URLs are independent and only affect links and redirects. Changing them, for example when moving to `https://pinakes.example.com`, never affects stored files, OAuth tokens or keys.
 
 ## Google OAuth
 
-1. In Google Cloud, create a project, enable the **Google Drive API**, and configure the consent screen (External, scope `https://www.googleapis.com/auth/drive.file`).
-2. Create an OAuth client of type **Web application** with the redirect URI `<PINAKES_PUBLIC_URL>/api/v1/drive/callback`.
-3. Google accepts plain `http://` redirects only for `localhost`. Until Pinakes is served over HTTPS, connect Drives through an SSH tunnel: run `ssh -L 8080:localhost:8080 <server>` and open `http://localhost:8080`.
-4. While the consent screen is in **Testing** mode, add your Google accounts as test users. Refresh tokens then expire after 7 days. Publishing requires an HTTPS home page and privacy policy (planned together with the custom domain).
+Each installation uses its own Google Cloud project and OAuth client; Pinakes ships no defaults. Follow **[docs/GOOGLE_OAUTH_SETUP.md](docs/GOOGLE_OAUTH_SETUP.md)**. It takes about ten minutes, covers the localhost SSH-tunnel callback, and explains how to avoid the 7-day token expiry of "Testing" apps.
 
 ## Documentation
 
-[ARCHITECTURE.md](ARCHITECTURE.md) · [DECISIONS.md](DECISIONS.md) · [TASKS.md](TASKS.md) · API: [backend/api/openapi.yaml](backend/api/openapi.yaml)
+[ARCHITECTURE.md](ARCHITECTURE.md) · [DECISIONS.md](DECISIONS.md) · [TASKS.md](TASKS.md) · [Google OAuth setup](docs/GOOGLE_OAUTH_SETUP.md) · API: [backend/api/openapi.yaml](backend/api/openapi.yaml)
 
 ## Acknowledgements
 

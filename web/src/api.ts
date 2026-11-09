@@ -16,18 +16,35 @@ export type Entry = {
   size: number
   parentId: string | null
   createdAt: string
+  available?: boolean
 }
 export type DriveAccount = {
   id: string
   email: string
-  status: 'ACTIVE' | 'AUTH_REQUIRED' | 'DISABLED'
+  status: 'ACTIVE' | 'FULL' | 'THROTTLED' | 'AUTH_REQUIRED' | 'DISABLED'
+  reservedBytes: number
+  hasCredentials: boolean
   objects: number
   storedBytes: number
   quotaLimit: number
   quotaUsage: number
   quotaCheckedAt: string
 }
-export type Instance = { setupRequired: boolean; registrationOpen: boolean }
+export type Instance = { setupRequired: boolean; registrationOpen: boolean; publicSharing: boolean; shareBaseUrl: string }
+export type Share = {
+  id: string
+  slug: string
+  fileId: string
+  fileName: string
+  hasPassword: boolean
+  expiresAt: string | null
+  maxDownloads: number
+  downloads: number
+  createdAt: string
+}
+export type AuditEvent = { id: string; at: string; actor: string; action: string; target: string; ip: string; detail?: string }
+
+export const shareUrl = (base: string, slug: string) => `${base || location.origin}/s/${slug}`
 
 export class ApiError extends Error {
   status: number

@@ -20,6 +20,7 @@ import (
 	"github.com/Contraill/Pinakes/backend/internal/keys"
 	"github.com/Contraill/Pinakes/backend/internal/storage"
 	"github.com/Contraill/Pinakes/backend/internal/store"
+	"go.mongodb.org/mongo-driver/v2/bson"
 )
 
 func main() {
@@ -47,6 +48,15 @@ func healthcheck(addr string) int {
 		return 1
 	}
 	return 0
+}
+
+func fakeDriveAccount(ctx context.Context, st *store.Store) (bson.ObjectID, error) {
+	const email = "fake-drive@pinakes.invalid"
+	if acc, err := st.DriveByEmail(ctx, email); err == nil {
+		return acc.ID, nil
+	}
+	acc := &store.DriveAccount{ID: bson.NewObjectID(), Email: email, Status: store.DriveActive}
+	return acc.ID, st.CreateDrive(ctx, acc)
 }
 
 func run() error {
@@ -90,7 +100,16 @@ func run() error {
 	a := api.New(cfg, st, setupToken)
 	a.Keys = master
 	var drives storage.Providers = &storage.StaticPool{}
-	if cfg.GoogleID != "" && cfg.GoogleSecret != "" {
+	if os.Getenv("PINAKES_FAKE_DRIVE") == "1" {
+		// Test stacks only: one in-memory account so E2E can exercise uploads
+		// and sharing without Google. Everything stored is lost on restart.
+		slog.Warn("PINAKES_FAKE_DRIVE=1: files are kept in memory and lost on restart; never use this in production")
+		id, err := fakeDriveAccount(connectCtx, st)
+		if err != nil {
+			return err
+		}
+		drives = &storage.StaticPool{Providers: map[bson.ObjectID]drive.Provider{id: drive.NewFakeDrive(0)}}
+	} else if cfg.GoogleID != "" && cfg.GoogleSecret != "" {
 		a.OAuth = drive.OAuthConfig(cfg.GoogleID, cfg.GoogleSecret, cfg.OAuthRedirectURL)
 		a.Pool = &storage.GooglePool{Store: st, Keys: master, OAuth: a.OAuth}
 		drives = a.Pool

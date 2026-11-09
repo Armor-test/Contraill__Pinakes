@@ -42,10 +42,18 @@ Durum: `[x]` bitti · `[~]` kısmen · `[ ]` yapılmadı. Ayrıntılı kapsam yo
 
 ## M3 — Smart Pool & Public Sharing
 
-- [ ] Çoklu Drive hesabı, kota önbelleği, atomik fiziksel rezervasyon, projected fill ratio
-- [ ] Provider durumları: ACTIVE, FULL, THROTTLED, AUTH_REQUIRED, DISABLED
-- [ ] Drive hesabı giriş bilgileri kasası (opsiyonel, şifreli, yalnız Owner, audit log)
-- [ ] Public link: slug, parola, son kullanma, indirme limiti, Range, rate limit, audit
+- [x] Sınırsız Drive hesabı, arka planda kota önbelleği (5 dk), Google kullanımı ile Pinakes kullanımı ayrı → D-009
+- [x] Atomik fiziksel kapasite rezervasyonu + headroom; projected fill ratio yerleşimi
+- [x] Hesap başına sınırlı paralel upload, rate limit'te üstel backoff
+- [x] Durumlar: ACTIVE, FULL, THROTTLED, AUTH_REQUIRED, DISABLED; sorunlu hesap yeni yüklemeleri engellemez, okunamayan dosyalar gizlenmez
+- [x] Drive giriş bilgileri kasası (opsiyonel, şifreli, yalnız Owner, parola ile görüntüleme, audit) → D-010
+- [x] Public paylaşım: slug, parola, son kullanma, indirme limiti, iptal/listeleme, backend stream, Range ve seçici segment okuma, rate limit, güvenli header'lar, audit
+- [x] Domain opsiyonel, üç bağımsız URL, internete açılma varsayılan kapalı → D-008; `docs/GOOGLE_OAUTH_SETUP.md`
+- [x] Testler: 15/100 GB yerleşim, eşzamanlı rezervasyon, dolan hesaptan devam, throttle, Range eşitliği, iptal/süresi dolmuş link, yanlış parola, eşzamanlı indirme limiti, kasa düz metin kontrolü
+- [x] E2E (FakeDrive): UI'dan upload, indirme, Range, parolalı ve limitli paylaşım, anonim ziyaretçi
+- [ ] OAuth token yenileme ve yeniden bağlanma için otomatik test (sahte OAuth sunucusu): şu an elle doğrulandı, reconnect yolu e-postayla eşleşiyor
+- [ ] HTTPS/custom domain (`pinakes.example.com`) ve Cloudflare Access: opsiyonel, operatör kararı bekliyor
+- [ ] İndirmelerde bir sonraki chunk'ı önden çekme (Pi üzerinden ~0,85 MB/s ölçüldü)
 
 ## M4 — Lifecycle, Recovery & Stable Release
 

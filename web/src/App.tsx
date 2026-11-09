@@ -7,11 +7,16 @@ import { Overview } from './pages/Overview'
 import { Files } from './pages/Files'
 import { Pool } from './pages/Pool'
 import { Settings, Users } from './pages/Admin'
+import { Shares } from './pages/Shares'
+import { PublicShare } from './pages/PublicShare'
 
-type Page = 'overview' | 'files' | 'pool' | 'users' | 'settings'
-const pages: Page[] = ['overview', 'files', 'pool', 'users', 'settings']
+// Anonymous visitors of a share link get a standalone page, no session needed.
+const publicSlug = location.pathname.match(/^\/s\/([A-Za-z0-9]+)$/)?.[1]
+
+type Page = 'overview' | 'files' | 'shares' | 'pool' | 'users' | 'settings'
+const pages: Page[] = ['overview', 'files', 'shares', 'pool', 'users', 'settings']
 const ownerOnly: Page[] = ['pool', 'users']
-const icons: Record<Page, IconName> = { overview: 'overview', files: 'files', pool: 'pool', users: 'users', settings: 'settings' }
+const icons: Record<Page, IconName> = { overview: 'overview', files: 'files', shares: 'share', pool: 'pool', users: 'users', settings: 'settings' }
 
 function pageFromHash(): Page {
   const p = location.hash.replace('#/', '') as Page
@@ -19,6 +24,10 @@ function pageFromHash(): Page {
 }
 
 export default function App() {
+  return publicSlug ? <PublicShare slug={publicSlug} /> : <Workspace />
+}
+
+function Workspace() {
   const { t } = useI18n()
   const [instance, setInstance] = useState<Instance | null>(null)
   const [me, setMe] = useState<User | null>(null)
@@ -91,6 +100,7 @@ export default function App() {
         {link('overview')}
         <div className="nav-group">{t('nav.storage')}</div>
         {link('files')}
+        {link('shares')}
         {isOwner && link('pool')}
         {isOwner && <div className="nav-group">{t('nav.admin')}</div>}
         {isOwner && link('users')}
@@ -111,10 +121,11 @@ export default function App() {
         </header>
         <main className="content">
           {current === 'overview' && <Overview me={me} />}
-          {current === 'files' && <Files me={me} onChange={refreshMe} setCrumbs={setCrumbs} />}
+          {current === 'files' && <Files me={me} onChange={refreshMe} setCrumbs={setCrumbs} shareBase={instance.shareBaseUrl} sharing={instance.publicSharing} />}
+          {current === 'shares' && <Shares base={instance.shareBaseUrl} enabled={instance.publicSharing} />}
           {current === 'pool' && <Pool />}
           {current === 'users' && <Users me={me} />}
-          {current === 'settings' && <Settings me={me} />}
+          {current === 'settings' && <Settings me={me} onInstanceChange={(p) => setInstance({ ...instance, ...p })} shareBase={instance.shareBaseUrl} />}
         </main>
       </div>
     </div>

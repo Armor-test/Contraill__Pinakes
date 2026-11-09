@@ -15,6 +15,7 @@ const paths = {
   plus: 'M12 5v14M5 12h14',
   logout: 'M15 4h4v16h-4M10 8l-4 4 4 4M6 12h11',
   x: 'M6 6l12 12M18 6L6 18',
+  share: 'M10 14a4 4 0 0 0 5.7 0l3.6-3.6a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3.6 3.6a4 4 0 0 0 5.7 5.7l1-1',
 }
 
 export type IconName = keyof typeof paths

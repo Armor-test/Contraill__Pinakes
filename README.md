@@ -15,7 +15,7 @@ Pinakes needs **no domain, reverse proxy or internet exposure**. Run it on a hom
 - Share links (off by default): optional password, expiry and download limit, with HTTP Range so videos can seek.
 - Optional encrypted vault for each Drive's sign-in details. Revealing them needs the owner password and is logged.
 - Garbage collection for deleted files and abandoned uploads, plus a security log.
-- Recovery bundle export (master key and metadata), protected by the owner's password.
+- Recovery bundle export (master key and metadata): needs the owner's password and is encrypted with a separate passphrase (Argon2id + AES-256-GCM). Decrypt it with `PINAKES_RECOVERY_PASSPHRASE=… pinakes recovery-decrypt < bundle.json`.
 - Web UI in English, with Turkish selectable in Settings.
 
 ## Quick start (Docker)
@@ -66,7 +66,8 @@ For backend-only work you can also run `cd backend && go run ./cmd/pinakes` with
 | `PINAKES_GOOGLE_CLIENT_ID` / `_SECRET` | empty | enables connecting Drives |
 | `PINAKES_SETUP_TOKEN` | random, logged at start | one-time token for creating the owner |
 | `PINAKES_COOKIE_SECURE` | `true` | set to `false` only for plain-HTTP LAN access |
-| `PINAKES_CLIENT_IP_HEADER` | empty | e.g. `CF-Connecting-IP` behind Cloudflare |
+| `PINAKES_CLIENT_IP_HEADER` | empty | e.g. `CF-Connecting-IP` or `X-Forwarded-For` behind a proxy |
+| `PINAKES_TRUSTED_PROXIES` | empty | IPs/CIDRs of your proxies; the header above is ignored unless the request comes from one of them |
 | `PINAKES_DEFAULT_QUOTA_BYTES` | `5368709120` (5 GiB) | quota for newly registered users |
 | `PINAKES_FAKE_DRIVE` | empty | `1` = in-memory test Drive for E2E stacks; **never in production** |
 

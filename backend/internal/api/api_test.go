@@ -343,11 +343,32 @@ func TestRecoveryExport(t *testing.T) {
 	e := newEnv(t)
 	owner := e.owner()
 	alice, _ := e.user(owner, "alice")
-	alice.must(403, "POST", "/api/v1/admin/recovery-export", map[string]string{"password": "long enough password"})
-	owner.must(401, "POST", "/api/v1/admin/recovery-export", map[string]string{"password": "wrong password!"})
-	b := owner.must(200, "POST", "/api/v1/admin/recovery-export", map[string]string{"password": "long enough password"})
-	if b["masterKey"] != e.api.Keys.Export() || b["format"] != "pinakes-recovery/v1" || len(b["drives"].([]any)) != 1 {
-		t.Fatalf("bundle = %v", b)
+	pass := "correct horse battery staple"
+	alice.must(403, "POST", "/api/v1/admin/recovery-export", map[string]string{"password": "long enough password", "passphrase": pass})
+	owner.must(401, "POST", "/api/v1/admin/recovery-export", map[string]string{"password": "wrong password!", "passphrase": pass})
+	owner.must(400, "POST", "/api/v1/admin/recovery-export", map[string]string{"password": "long enough password", "passphrase": "short"})
+	code, b := owner.raw("POST", "/api/v1/admin/recovery-export",
+		[]byte(fmt.Sprintf(`{"password":"long enough password","passphrase":%q}`, pass)), map[string]string{"Content-Type": "application/json"})
+	if code != 200 || bytes.Contains(b, []byte(e.api.Keys.Export())) || bytes.Contains(b, []byte("masterKey")) {
+		t.Fatalf("bundle must be encrypted: %d %.200s", code, b)
+	}
+	var env keys.Envelope
+	if err := json.Unmarshal(b, &env); err != nil {
+		t.Fatal(err)
+	}
+	plain, err := keys.OpenPassphrase(pass, &env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var bundle map[string]any
+	if err := json.Unmarshal(plain, &bundle); err != nil {
+		t.Fatal(err)
+	}
+	if bundle["masterKey"] != e.api.Keys.Export() || bundle["format"] != "pinakes-recovery/v1" || len(bundle["drives"].([]any)) != 1 {
+		t.Fatalf("decrypted bundle = %.300v", bundle)
+	}
+	if _, ok := bundle["drive_credentials"]; ok {
+		t.Fatal("vault must not be exported")
 	}
 }
 

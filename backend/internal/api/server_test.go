@@ -76,3 +76,37 @@ func TestValidName(t *testing.T) {
 		}
 	}
 }
+
+func TestClientIPTrustsOnlyConfiguredProxies(t *testing.T) {
+	proxies, err := config.ParsePrefixes("10.0.0.0/8, 192.168.1.5")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := config.ParsePrefixes("10.0.0.0/8,nonsense"); err == nil {
+		t.Fatal("malformed proxy list accepted")
+	}
+	s := &Server{Config: config.Config{ClientIPHeader: "X-Forwarded-For", TrustedProxies: proxies}}
+	for _, tc := range []struct{ peer, header, want string }{
+		{"203.0.113.7:5000", "1.2.3.4", "203.0.113.7"},             // untrusted peer: header ignored
+		{"192.168.1.5:5000", "1.2.3.4", "1.2.3.4"},                 // trusted proxy
+		{"10.0.0.1:5000", "6.6.6.6, 1.2.3.4, 10.0.0.2", "1.2.3.4"}, // rightmost untrusted hop
+		{"10.0.0.1:5000", "not-an-ip", "10.0.0.1"},                 // malformed: fall back to peer
+		{"10.0.0.1:5000", "", "10.0.0.1"},
+	} {
+		r := httptest.NewRequest("GET", "/", nil)
+		r.RemoteAddr = tc.peer
+		if tc.header != "" {
+			r.Header.Set("X-Forwarded-For", tc.header)
+		}
+		if got := s.clientIP(r); got != tc.want {
+			t.Errorf("peer %s header %q: got %s want %s", tc.peer, tc.header, got, tc.want)
+		}
+	}
+	s.Config.TrustedProxies = nil // header configured but no proxies: never trusted
+	r := httptest.NewRequest("GET", "/", nil)
+	r.RemoteAddr = "192.168.1.5:5000"
+	r.Header.Set("X-Forwarded-For", "1.2.3.4")
+	if got := s.clientIP(r); got != "192.168.1.5" {
+		t.Fatalf("header trusted without a proxy list: %s", got)
+	}
+}

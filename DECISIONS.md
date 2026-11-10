@@ -119,3 +119,17 @@ Master key'in HMAC parmak izi DB'de saklanır. Sunucu farklı bir anahtarla baş
 - **Kasa:** `drive_credentials` koleksiyonunda `keys.PurposeVault` ile, drive ID'ye bağlı olarak şifreli tutulur. Listelerde yalnız `hasCredentials` görünür; kurtarma export'una girmez. Görüntülemek owner parolası ister, rate-limit'lidir ve audit'lenir. Hesap kaldırılınca silinir. Pinakes bu bilgileri Drive erişimi için **asla** kullanmaz.
 - **Audit log:** `audit` koleksiyonunda 180 gün TTL ile tutulur; owner Settings'te son 200 olayı görür.
 - **Test ortamı:** `PINAKES_FAKE_DRIVE=1` yalnız E2E yığınları içindir. Bellek içi tek bir Drive oluşturur ve açılışta yüksek sesle uyarır.
+
+## D-011 — İnceleme bulgularının düzeltmeleri (2026-11-10)
+
+- **Paylaşım limiti ve Range.** Önceki tasarımda byte 0'dan başlamayan istekler sayılmıyordu; `bytes=1-` göndererek limit atlatılabiliyordu. Artık indirme hakkı tüketen her istek bir **indirme oturumu** başlatıyor (`HMAC(share key, dl|shareID|nonce|exp)`, 12 saat, yalnız o linkin content yoluna kapsamlı çerez).
+  - Oturum dışındaki her istek bir hak tüketir.
+  - Oturum içinde yalnız byte 0'dan başlamayan aralıklar (devam, video sarma) ücretsizdir.
+  - Byte 0'dan başlayan her istek yeni indirme sayılır; bu yüzden oturum sınırsız tam indirmeye dönüştürülemez.
+- **Kurtarma paketi.** Owner parolası yalnız yetkiyi kontrol ediyordu; paket düz JSON'du. Artık paket ayrı bir passphrase (≥12 karakter) ile `pinakes-envelope/v1` zarfına konuyor: Argon2id (64 MiB, t=3, p=4) ve AES-256-GCM, format dizesi AAD olarak bağlı. Açarken KDF parametreleri sınırlanır, böylece hazırlanmış bir dosya aşırı bellek tüketemez. Çözmek için `pinakes recovery-decrypt` kullanılır; M4 restore aynı zarfı okuyacak.
+- **Gecikmeli Google kotası.** `SetDriveQuota` henüz yansımamış yazımları her okumada sıfırlıyordu ve bu, kapasitenin eksik sayılmasına yol açıyordu.
+  - Artık `unaccountedBytes` yalnız Google'ın bildirdiği kullanım **arttığı kadar** düşer. Kullanım azalırsa (başka veriler silinmiş olabilir) Pinakes kendi yazımlarını saymaya devam eder.
+  - 24 saati geçen bekleyen yazımlarda Google'ın rakamına güvenilir.
+  - FULL kararı bekleyen yazımları da hesaba katar.
+- **Güvenilir proxy.** `PINAKES_CLIENT_IP_HEADER` yalnız bağlantı `PINAKES_TRUSTED_PROXIES` listesinden geliyorsa dikkate alınır. Zincirli header'da sağdan ilk güvenilmeyen adres seçilir; bozuk değerde bağlantının kendi adresi kullanılır. Liste boşken header hiç kullanılmaz ve açılışta uyarı verilir.
+- **Ertelenenler (M4):** MongoDB kimlik doğrulaması (keyFile + kullanıcı) ve paketten gerçek bir restore testi.

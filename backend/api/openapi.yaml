@@ -388,22 +388,27 @@ paths:
   /api/v1/admin/recovery-export:
     post:
       operationId: recoveryExport
-      summary: Download the recovery bundle (master key + metadata); requires the Owner password
+      summary: Download the recovery bundle (master key + metadata), encrypted with a passphrase
+      description: |
+        Requires the Owner password. The bundle is an Argon2id/AES-256-GCM envelope
+        decryptable with `PINAKES_RECOVERY_PASSPHRASE=... pinakes recovery-decrypt < bundle.json`.
       requestBody:
         required: true
         content:
           application/json:
             schema:
               type: object
-              required: [password]
+              required: [password, passphrase]
               properties:
-                password: { type: string, format: password }
+                password: { type: string, format: password, description: The Owner's login password }
+                passphrase: { type: string, format: password, minLength: 12, description: Encrypts the bundle; keep it apart from the file }
       responses:
         "200":
-          description: Recovery bundle (highly sensitive)
+          description: Encrypted recovery bundle
           content:
             application/json:
-              schema: { type: object }
+              schema: { $ref: "#/components/schemas/Envelope" }
+        "400": { $ref: "#/components/responses/Error" }
         "401": { $ref: "#/components/responses/Error" }
         "429": { $ref: "#/components/responses/Error" }
 
@@ -563,7 +568,11 @@ paths:
   /api/v1/public/shares/{slug}/content:
     get:
       operationId: publicShareContent
-      summary: Download a shared file; a request starting at byte 0 uses one download
+      summary: Download a shared file
+      description: |
+        A request outside a download session uses one download and starts a session
+        (cookie scoped to this path). Within the session, ranges not starting at byte 0
+        (resumes, seeks) are free; a request from byte 0 is always a new download.
       security: []
       parameters:
         - { $ref: "#/components/parameters/Slug" }
@@ -671,6 +680,22 @@ components:
         createdAt: { type: string, format: date-time }
         parentId: { type: [string, "null"] }
         available: { type: boolean, description: "Files only: false when a chunk is on an account that cannot be read now" }
+    Envelope:
+      type: object
+      required: [format, kdf, cipher, nonce, data]
+      properties:
+        format: { type: string, enum: [pinakes-envelope/v1] }
+        kdf:
+          type: object
+          properties:
+            alg: { type: string, enum: [argon2id] }
+            memoryKiB: { type: integer }
+            time: { type: integer }
+            threads: { type: integer }
+            salt: { type: string, format: byte }
+        cipher: { type: string, enum: [aes-256-gcm] }
+        nonce: { type: string, format: byte }
+        data: { type: string, format: byte }
     DriveCredentials:
       type: object
       properties:

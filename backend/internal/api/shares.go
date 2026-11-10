@@ -17,7 +17,10 @@ import (
 
 var errSharingDisabled = errors.New("public sharing is disabled")
 
-const shareUnlockTTL = time.Hour
+const (
+	shareUnlockTTL     = time.Hour
+	downloadSessionTTL = 12 * time.Hour
+)
 
 // newSlug returns 10 base62 characters (~59 bits): short enough to type,
 // unguessable together with the public rate limit.
@@ -208,9 +211,12 @@ func (s *Server) unlockShare(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// publicShareContent streams the file. A request starting at byte 0 consumes
-// one download (atomically, so parallel requests cannot exceed the limit);
-// later ranges of an already started download are free while the link lives.
+// publicShareContent streams the file. Every request outside a download
+// session consumes one download (atomically, so parallel requests cannot
+// exceed the limit) and starts a session; within a session, ranges that do
+// not start at byte 0 (resumes, video seeks) are free. A request from byte 0
+// always counts as a new download, so a session cannot be replayed into
+// unlimited full downloads.
 func (s *Server) publicShareContent(w http.ResponseWriter, r *http.Request) {
 	sh, f, ok := s.liveShare(w, r)
 	if !ok {
@@ -221,7 +227,7 @@ func (s *Server) publicShareContent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	off, _, _, rangeOK := parseRange(r.Header.Get("Range"), f.Size)
-	if rangeOK && off == 0 && r.Method != http.MethodHead {
+	if r.Method != http.MethodHead && rangeOK && (off == 0 || !s.inDownloadSession(r, sh)) {
 		if err := s.Store.CountShareDownload(r.Context(), sh.ID); err != nil {
 			if errors.Is(err, store.ErrShareExhausted) {
 				writeError(w, http.StatusGone, "share_exhausted")
@@ -230,13 +236,36 @@ func (s *Server) publicShareContent(w http.ResponseWriter, r *http.Request) {
 			fail(w, r, err)
 			return
 		}
-	} else if sh.MaxDownloads > 0 && sh.Downloads > sh.MaxDownloads {
-		writeError(w, http.StatusGone, "share_exhausted")
-		return
+		s.startDownloadSession(w, sh)
+		s.audit(r, "public", "share.download", sh.Slug, r.Header.Get("Range"))
 	}
-	if off, n, ok := s.serveContent(w, r, f); ok && off == 0 {
-		s.audit(r, "public", "share.download", sh.Slug, fmt.Sprintf("%d bytes", n))
+	s.serveContent(w, r, f)
+}
+
+func (s *Server) sessionValue(sh *store.Share, nonce string, exp int64) string {
+	return fmt.Sprintf("%d.%s.%s", exp, nonce, s.Keys.MAC(keys.PurposeShare, fmt.Sprintf("dl|%s|%s|%d", sh.ID.Hex(), nonce, exp)))
+}
+
+func (s *Server) startDownloadSession(w http.ResponseWriter, sh *store.Share) {
+	exp := time.Now().Add(downloadSessionTTL).Unix()
+	http.SetCookie(w, &http.Cookie{
+		Name: "pinakes_dl", Value: s.sessionValue(sh, auth.NewToken()[:22], exp),
+		Path: "/api/v1/public/shares/" + sh.Slug + "/content", MaxAge: int(downloadSessionTTL.Seconds()),
+		HttpOnly: true, Secure: s.Config.CookieSecure, SameSite: http.SameSiteLaxMode,
+	})
+}
+
+func (s *Server) inDownloadSession(r *http.Request, sh *store.Share) bool {
+	c, err := r.Cookie("pinakes_dl")
+	if err != nil {
+		return false
 	}
+	parts := strings.SplitN(c.Value, ".", 3)
+	if len(parts) != 3 {
+		return false
+	}
+	exp, err := strconv.ParseInt(parts[0], 10, 64)
+	return err == nil && time.Now().Unix() < exp && auth.ConstantTimeEqual(c.Value, s.sessionValue(sh, parts[1], exp))
 }
 
 func (s *Server) audit(r *http.Request, actor, action, target, detail string) {

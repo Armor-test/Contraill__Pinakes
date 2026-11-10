@@ -59,4 +59,6 @@ Durum: `[x]` bitti · `[~]` kısmen · `[ ]` yapılmadı. Ayrıntılı kapsam yo
 
 - [ ] Rebalance/drain, restart-safe job'lar, copy → verify → commit → delete
 - [ ] Metadata backup/restore, master key recovery, format sürümleme, migration/rollback
+- [ ] Şifreli kurtarma paketinden gerçek restore testi (DB kaybı senaryosu) → D-011
+- [ ] MongoDB kimlik doğrulaması (keyFile + kullanıcı) ve secrets yönetimi → D-011
 - [ ] Raspberry Pi 5 arm64 imajı, secrets, Cloudflare Tunnel, tasarım sistemi, sayfalar

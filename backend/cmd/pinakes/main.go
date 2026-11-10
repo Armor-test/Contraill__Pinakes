@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -25,7 +26,11 @@ import (
 
 func main() {
 	if len(os.Args) > 1 && os.Args[1] == "healthcheck" {
-		os.Exit(healthcheck(config.FromEnv().Addr))
+		cfg, _ := config.FromEnv()
+		os.Exit(healthcheck(cfg.Addr))
+	}
+	if len(os.Args) > 1 && os.Args[1] == "recovery-decrypt" {
+		os.Exit(recoveryDecrypt())
 	}
 	if err := run(); err != nil {
 		slog.Error("fatal", "error", err)
@@ -50,6 +55,31 @@ func healthcheck(addr string) int {
 	return 0
 }
 
+// recoveryDecrypt reads an encrypted recovery bundle on stdin and writes the
+// plaintext JSON to stdout. The passphrase comes from PINAKES_RECOVERY_PASSPHRASE.
+func recoveryDecrypt() int {
+	pass := os.Getenv("PINAKES_RECOVERY_PASSPHRASE")
+	if pass == "" {
+		fmt.Fprintln(os.Stderr, "usage: PINAKES_RECOVERY_PASSPHRASE=... pinakes recovery-decrypt < bundle.json > plain.json")
+		return 2
+	}
+	var env keys.Envelope
+	if err := json.NewDecoder(os.Stdin).Decode(&env); err != nil {
+		fmt.Fprintln(os.Stderr, "not a recovery bundle:", err)
+		return 1
+	}
+	plain, err := keys.OpenPassphrase(pass, &env)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	_, err = os.Stdout.Write(plain)
+	if err != nil {
+		return 1
+	}
+	return 0
+}
+
 func fakeDriveAccount(ctx context.Context, st *store.Store) (bson.ObjectID, error) {
 	const email = "fake-drive@pinakes.invalid"
 	if acc, err := st.DriveByEmail(ctx, email); err == nil {
@@ -60,7 +90,13 @@ func fakeDriveAccount(ctx context.Context, st *store.Store) (bson.ObjectID, erro
 }
 
 func run() error {
-	cfg := config.FromEnv()
+	cfg, err := config.FromEnv()
+	if err != nil {
+		return err
+	}
+	if cfg.ClientIPHeader != "" && len(cfg.TrustedProxies) == 0 {
+		slog.Warn("PINAKES_CLIENT_IP_HEADER is ignored until PINAKES_TRUSTED_PROXIES lists the proxy addresses")
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 

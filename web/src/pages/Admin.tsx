@@ -222,7 +222,12 @@ function RecoveryExport() {
     setBusy(true)
     setError('')
     try {
-      const bundle = await api<object>('POST', '/admin/recovery-export', { password: new FormData(form).get('password') })
+      const f = new FormData(form)
+      if (f.get('passphrase') !== f.get('passphrase2')) {
+        setError(t('settings.recoveryMismatch'))
+        return
+      }
+      const bundle = await api<object>('POST', '/admin/recovery-export', { password: f.get('password'), passphrase: f.get('passphrase') })
       const url = URL.createObjectURL(new Blob([JSON.stringify(bundle, null, 2)], { type: 'application/json' }))
       const a = Object.assign(document.createElement('a'), { href: url, download: `pinakes-recovery-${new Date().toISOString().slice(0, 10)}.json` })
       a.click()
@@ -239,8 +244,10 @@ function RecoveryExport() {
     <section className="card">
       <div className="card-head"><h2>{t('settings.recovery')}</h2></div>
       <p className="muted" style={{ marginTop: 0, maxWidth: '70ch' }}>{t('settings.recoveryNote')}</p>
-      <form className="row" onSubmit={download} style={{ maxWidth: 520 }}>
-        <input name="password" type="password" required autoComplete="current-password" placeholder={t('settings.recoveryPassword')} aria-label={t('settings.recoveryPassword')} />
+      <form className="share-form" onSubmit={download} style={{ maxWidth: 760 }}>
+        <label className="field">{t('settings.recoveryPassword')}<input name="password" type="password" required autoComplete="current-password" /></label>
+        <label className="field">{t('settings.recoveryPassphrase')}<input name="passphrase" type="password" required minLength={12} autoComplete="new-password" /></label>
+        <label className="field">{t('settings.recoveryPassphrase2')}<input name="passphrase2" type="password" required minLength={12} autoComplete="new-password" /></label>
         <button className="btn" disabled={busy}><Icon name="download" />{t('settings.recoveryDownload')}</button>
       </form>
       {error && <p role="alert" style={{ marginTop: 10 }}>{error}</p>}

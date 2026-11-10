@@ -201,3 +201,52 @@ func TestSettingsDefaultClosed(t *testing.T) {
 		t.Fatal("setting not persisted")
 	}
 }
+
+func TestQuotaRefreshKeepsWritesGoogleHasNotCounted(t *testing.T) {
+	s := storetest.New(t)
+	const MiB, GiB = 1 << 20, 1 << 30
+	d := &store.DriveAccount{ID: bson.NewObjectID(), Email: "lag@example.com", Status: store.DriveActive}
+	if err := s.CreateDrive(ctx, d); err != nil {
+		t.Fatal(err)
+	}
+	get := func() *store.DriveAccount {
+		got, err := s.Drive(ctx, d.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	_ = s.SetDriveQuota(ctx, d.ID, 15*GiB, 10*GiB)
+	if ok, _ := s.ReserveOnDrive(ctx, d.ID, 100*MiB, time.Now()); !ok {
+		t.Fatal("reserve")
+	}
+	_ = s.ReleaseOnDrive(ctx, d.ID, 100*MiB, true)
+	if g := get(); g.UnaccountedBytes != 100*MiB || g.ReservedBytes != 0 {
+		t.Fatalf("after write: unaccounted=%d reserved=%d", g.UnaccountedBytes, g.ReservedBytes)
+	}
+	_ = s.SetDriveQuota(ctx, d.ID, 15*GiB, 10*GiB) // Google has not caught up yet
+	if g := get(); g.UnaccountedBytes != 100*MiB {
+		t.Fatalf("lagging refresh wiped pending writes: %d", g.UnaccountedBytes)
+	}
+	_ = s.SetDriveQuota(ctx, d.ID, 15*GiB, 10*GiB+60*MiB) // partly reflected
+	if g := get(); g.UnaccountedBytes != 40*MiB {
+		t.Fatalf("partial catch-up: %d", g.UnaccountedBytes)
+	}
+	_ = s.SetDriveQuota(ctx, d.ID, 15*GiB, 9*GiB) // foreign data deleted: keep counting ours
+	if g := get(); g.UnaccountedBytes != 40*MiB {
+		t.Fatalf("shrinking usage must not write off our bytes: %d", g.UnaccountedBytes)
+	}
+	// Close to the limit, pending writes count towards FULL: Google's 9 GiB
+	// alone would fit, 9 GiB + our 40 MiB does not.
+	_ = s.SetDriveQuota(ctx, d.ID, 9*GiB+store.DriveHeadroom+20*MiB, 9*GiB)
+	if g := get(); g.Status != store.DriveFull {
+		t.Fatalf("pending writes ignored for FULL: %s", g.Status)
+	}
+	if _, err := s.DB.Collection("drives").UpdateByID(ctx, d.ID, bson.M{"$set": bson.M{"unaccountedSince": time.Now().Add(-25 * time.Hour)}}); err != nil {
+		t.Fatal(err)
+	}
+	_ = s.SetDriveQuota(ctx, d.ID, 15*GiB, 10*GiB)
+	if g := get(); g.UnaccountedBytes != 0 || !g.UnaccountedSince.IsZero() || g.Status != store.DriveActive {
+		t.Fatalf("after trust window: unaccounted=%d since=%v status=%s", g.UnaccountedBytes, g.UnaccountedSince, g.Status)
+	}
+}

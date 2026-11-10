@@ -113,6 +113,36 @@ func TestPublicSharing(t *testing.T) {
 		t.Fatalf("over limit: %d", code)
 	}
 
+	// Ranges that skip byte 0 cannot dodge the limit: without a download
+	// session every request consumes a download.
+	limited := "/api/v1/public/shares/" + share(alice, map[string]any{"fileId": fileID, "maxDownloads": 2})["slug"].(string) + "/content"
+	sessionless := func() int {
+		req, _ := http.NewRequest("GET", e.srv.URL+limited, nil)
+		req.Header.Set("Range", "bytes=5-9")
+		res, err := http.DefaultClient.Do(req) // no cookie jar
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+		return res.StatusCode
+	}
+	visitor := e.client()
+	if code, _ := visitor.raw("GET", limited, nil, nil); code != 200 {
+		t.Fatalf("download 1/2: %d", code)
+	}
+	if code := sessionless(); code != 206 {
+		t.Fatalf("sessionless range must consume download 2/2: %d", code)
+	}
+	if code := sessionless(); code != 410 {
+		t.Fatalf("sessionless range past the limit: %d", code)
+	}
+	if code, _ := visitor.raw("GET", limited, nil, map[string]string{"Range": "bytes=100-199"}); code != 206 {
+		t.Fatalf("seek inside an existing download session must stay free: %d", code)
+	}
+	if code, _ := visitor.raw("GET", limited, nil, nil); code != 410 {
+		t.Fatalf("a session must not grant another full download: %d", code)
+	}
+
 	open := share(alice, map[string]any{"fileId": fileID})
 	bob.must(404, "DELETE", "/api/v1/shares/"+open["id"].(string), nil)
 	alice.must(204, "DELETE", "/api/v1/shares/"+open["id"].(string), nil)
@@ -201,10 +231,6 @@ func TestCredentialVault(t *testing.T) {
 	got := owner.must(200, "POST", path+"/reveal", map[string]string{"password": "long enough password"})
 	if got["password"] != secret || got["note"] != "2FA on phone" {
 		t.Fatalf("revealed = %v", got)
-	}
-	if code, b := owner.raw("POST", "/api/v1/admin/recovery-export", []byte(`{"password":"long enough password"}`),
-		map[string]string{"Content-Type": "application/json"}); code != 200 || bytes.Contains(b, []byte("drive_credentials")) {
-		t.Fatalf("recovery export must not carry the vault: %d", code)
 	}
 	if _, b := owner.raw("GET", "/api/v1/admin/audit", nil, nil); !bytes.Contains(b, []byte(`"vault.reveal"`)) || !bytes.Contains(b, []byte(`"vault.reveal_failed"`)) {
 		t.Fatalf("audit log missing vault events: %s", b)

@@ -1,6 +1,8 @@
 package config
 
 import (
+	"fmt"
+	"net/netip"
 	"os"
 	"strconv"
 	"strings"
@@ -14,8 +16,9 @@ type Config struct {
 
 	SetupToken     string // first-owner token; random and logged when empty
 	CookieSecure   bool   // false only for plain-HTTP LAN access without TLS
-	ClientIPHeader string // e.g. CF-Connecting-IP when behind a trusted proxy
-	DefaultQuota   int64  // bytes for newly registered users
+	ClientIPHeader string // e.g. CF-Connecting-IP; honoured only from TrustedProxies
+	TrustedProxies []netip.Prefix
+	DefaultQuota   int64 // bytes for newly registered users
 
 	DataDir string // persistent app data (master key)
 
@@ -29,8 +32,14 @@ type Config struct {
 	GoogleSecret string
 }
 
-func FromEnv() Config {
+// FromEnv reads the configuration; only malformed values are errors.
+func FromEnv() (Config, error) {
+	proxies, err := ParsePrefixes(os.Getenv("PINAKES_TRUSTED_PROXIES"))
+	if err != nil {
+		return Config{}, fmt.Errorf("PINAKES_TRUSTED_PROXIES: %w", err)
+	}
 	return Config{
+		TrustedProxies:   proxies,
 		Addr:             env("PINAKES_ADDR", ":8080"),
 		MongoURI:         env("PINAKES_MONGO_URI", "mongodb://localhost:27017/?directConnection=true"),
 		MongoDB:          env("PINAKES_MONGO_DB", "pinakes"),
@@ -45,7 +54,28 @@ func FromEnv() Config {
 		ShareBaseURL:     strings.TrimSuffix(os.Getenv("PINAKES_SHARE_BASE_URL"), "/"),
 		GoogleID:         os.Getenv("PINAKES_GOOGLE_CLIENT_ID"),
 		GoogleSecret:     os.Getenv("PINAKES_GOOGLE_CLIENT_SECRET"),
+	}, nil
+}
+
+// ParsePrefixes parses a comma-separated list of IPs and CIDR ranges.
+func ParsePrefixes(list string) ([]netip.Prefix, error) {
+	var out []netip.Prefix
+	for _, item := range strings.Split(list, ",") {
+		item = strings.TrimSpace(item)
+		if item == "" {
+			continue
+		}
+		if p, err := netip.ParsePrefix(item); err == nil {
+			out = append(out, p.Masked())
+			continue
+		}
+		a, err := netip.ParseAddr(item)
+		if err != nil {
+			return nil, fmt.Errorf("%q is neither an IP nor a CIDR range", item)
+		}
+		out = append(out, netip.PrefixFrom(a.Unmap(), a.Unmap().BitLen()))
 	}
+	return out, nil
 }
 
 func env(key, def string) string {

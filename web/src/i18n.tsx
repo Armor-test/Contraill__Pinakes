@@ -92,7 +92,10 @@ const en = {
   'settings.instance': 'Server',
   'settings.registration': 'Allow new users to register',
   'settings.recovery': 'Recovery bundle',
-  'settings.recoveryNote': 'Contains the master key and all file metadata. With it, anyone who can reach your Drives can read your files. Keep it offline, apart from the server.',
+  'settings.recoveryNote': 'Contains the master key and all file metadata, encrypted with the passphrase you choose here. Without the passphrase the file is useless, and without the bundle a lost server means lost files. Keep the file offline and the passphrase somewhere else.',
+  'settings.recoveryPassphrase': 'Bundle passphrase (12+ characters)',
+  'settings.recoveryPassphrase2': 'Repeat passphrase',
+  'settings.recoveryMismatch': 'The passphrases do not match.',
   'settings.recoveryPassword': 'Your password',
   'settings.recoveryDownload': 'Download recovery bundle',
 
@@ -170,6 +173,7 @@ const en = {
   'err.share_exhausted': 'This link has reached its download limit.',
   'err.pool_full': 'All connected Drives are full or busy. Connect another Drive or try again later.',
   'err.range_not_satisfiable': 'Invalid byte range.',
+  'err.weak_passphrase': 'Use a passphrase of at least 12 characters.',
   'err.unknown': 'Error: {code}',
   'err.network': 'Could not reach the server.',
 }
@@ -267,7 +271,10 @@ const tr: Record<Key, string> = {
   'settings.instance': 'Sunucu',
   'settings.registration': 'Yeni kullanıcı kaydına izin ver',
   'settings.recovery': 'Kurtarma paketi',
-  'settings.recoveryNote': "Master key'i ve tüm dosya metadata'sını içerir. Buna sahip olan ve Drive'larınıza erişebilen herkes dosyalarınızı okuyabilir. Sunucudan ayrı, çevrimdışı saklayın.",
+  'settings.recoveryNote': "Master key'i ve tüm dosya metadata'sını, burada seçtiğin passphrase ile şifreli olarak içerir. Passphrase olmadan dosya işe yaramaz; paket olmadan da sunucu kaybolursa dosyalar kaybolur. Dosyayı çevrimdışı, passphrase'i başka bir yerde sakla.",
+  'settings.recoveryPassphrase': 'Paket passphrase (12+ karakter)',
+  'settings.recoveryPassphrase2': "Passphrase'i tekrarla",
+  'settings.recoveryMismatch': "Passphrase'ler eşleşmiyor.",
   'settings.recoveryPassword': 'Parolanız',
   'settings.recoveryDownload': 'Kurtarma paketini indir',
 
@@ -345,6 +352,7 @@ const tr: Record<Key, string> = {
   'err.share_exhausted': 'Bu link indirme limitine ulaştı.',
   'err.pool_full': "Bağlı tüm Drive'lar dolu ya da meşgul. Başka bir Drive bağla veya daha sonra tekrar dene.",
   'err.range_not_satisfiable': 'Geçersiz bayt aralığı.',
+  'err.weak_passphrase': 'En az 12 karakterlik bir passphrase kullan.',
   'err.unknown': 'Hata: {code}',
   'err.network': 'Sunucuya ulaşılamadı.',
 }

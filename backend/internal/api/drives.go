@@ -276,12 +276,19 @@ func (s *Server) deleteCredentials(w http.ResponseWriter, r *http.Request, owner
 
 // recoveryExport returns what is needed to rebuild the file index and decrypt
 // data after losing the server: the master key, Drive accounts (tokens stay
-// sealed by that key) and every file manifest. Requires the owner's password.
+// sealed by that key) and every file manifest. It needs the owner's password,
+// and the bundle itself is encrypted with a separate passphrase, so the file
+// is useless without it. Decrypt with `pinakes recovery-decrypt`.
 func (s *Server) recoveryExport(w http.ResponseWriter, r *http.Request, owner *store.User) {
 	var body struct {
-		Password string `json:"password"`
+		Password   string `json:"password"`
+		Passphrase string `json:"passphrase"`
 	}
 	if !readJSON(w, r, &body) {
+		return
+	}
+	if len([]rune(body.Passphrase)) < 12 || len(body.Passphrase) > 1024 {
+		writeError(w, http.StatusBadRequest, "weak_passphrase")
 		return
 	}
 	if !s.limiter.Allow("export-user:" + owner.ID.Hex()) {
@@ -301,8 +308,18 @@ func (s *Server) recoveryExport(w http.ResponseWriter, r *http.Request, owner *s
 	bundle["createdAt"] = time.Now().UTC()
 	bundle["masterKey"] = s.Keys.Export()
 	bundle["keyCheck"] = s.Keys.Check()
+	plain, err := json.Marshal(bundle)
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	env, err := keys.SealPassphrase(body.Passphrase, plain)
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
 	slog.WarnContext(r.Context(), "recovery bundle exported", "by", owner.Username)
 	s.audit(r, owner.Username, "recovery.export", "", "")
 	w.Header().Set("Content-Disposition", `attachment; filename="pinakes-recovery-`+time.Now().UTC().Format("20060102-150405")+`.json"`)
-	writeJSON(w, http.StatusOK, bundle)
+	writeJSON(w, http.StatusOK, env)
 }

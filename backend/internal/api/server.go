@@ -8,8 +8,10 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/Contraill/Pinakes/backend/internal/auth"
@@ -181,17 +183,44 @@ func fail(w http.ResponseWriter, r *http.Request, err error) {
 	}
 }
 
+// clientIP returns the peer address, or the address a trusted proxy reports in
+// ClientIPHeader. For chained headers (X-Forwarded-For) it takes the rightmost
+// address that is not itself a trusted proxy; anything malformed falls back to
+// the peer, so clients can never pick their own rate-limit key.
 func (s *Server) clientIP(r *http.Request) string {
-	if h := s.Config.ClientIPHeader; h != "" {
-		if ip := r.Header.Get(h); ip != "" {
-			return ip
+	peer := r.RemoteAddr
+	if host, _, err := net.SplitHostPort(r.RemoteAddr); err == nil {
+		peer = host
+	}
+	h := s.Config.ClientIPHeader
+	if h == "" || !s.trustedProxy(peer) {
+		return peer
+	}
+	hops := strings.Split(strings.Join(r.Header.Values(h), ","), ",")
+	for i := len(hops) - 1; i >= 0; i-- {
+		hop := strings.TrimSpace(hops[i])
+		a, err := netip.ParseAddr(hop)
+		if err != nil {
+			return peer
+		}
+		if !s.trustedProxy(a.Unmap().String()) {
+			return a.Unmap().String()
 		}
 	}
-	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	return peer
+}
+
+func (s *Server) trustedProxy(ip string) bool {
+	a, err := netip.ParseAddr(ip)
 	if err != nil {
-		return r.RemoteAddr
+		return false
 	}
-	return host
+	for _, p := range s.Config.TrustedProxies {
+		if p.Contains(a.Unmap()) {
+			return true
+		}
+	}
+	return false
 }
 
 // spa serves built frontend files and falls back to index.html for client routes.

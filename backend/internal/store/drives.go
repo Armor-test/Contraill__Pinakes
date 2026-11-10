@@ -44,6 +44,7 @@ type DriveAccount struct {
 	// written since QuotaUsage was last read from Google.
 	ReservedBytes    int64     `bson:"reservedBytes" json:"reservedBytes"`
 	UnaccountedBytes int64     `bson:"unaccountedBytes" json:"-"`
+	UnaccountedSince time.Time `bson:"unaccountedSince,omitempty" json:"-"`
 	ThrottledUntil   time.Time `bson:"throttledUntil" json:"throttledUntil,omitzero"`
 	CreatedAt        time.Time `bson:"createdAt" json:"createdAt"`
 	HasCredentials   bool      `bson:"-" json:"hasCredentials"`
@@ -107,16 +108,32 @@ func (s *Store) SetDriveStatus(ctx context.Context, id bson.ObjectID, status Dri
 	return err
 }
 
+// unaccountedTrust is how long Pinakes keeps counting its own writes on top
+// of Google's usage figure; Google reflects new files well within it.
+const unaccountedTrust = 24 * time.Hour
+
 // SetDriveQuota stores fresh figures from Google and flips the account between
-// ACTIVE and FULL accordingly (other states are left alone).
+// ACTIVE and FULL (other states are left alone). Google's usage lags behind
+// recent uploads, so bytes Pinakes wrote are only written off as far as the
+// reported usage actually grew; after unaccountedTrust Google's figure wins.
 func (s *Store) SetDriveQuota(ctx context.Context, id bson.ObjectID, limit, usage int64) error {
-	next := DriveActive
-	if limit > 0 && usage+DriveHeadroom > limit {
-		next = DriveFull
-	}
+	now := time.Now().UTC()
+	grown := bson.M{"$max": bson.A{0, bson.M{"$subtract": bson.A{usage, "$quotaUsage"}}}}
+	pending := bson.M{"$cond": bson.A{
+		bson.M{"$lt": bson.A{"$unaccountedSince", now.Add(-unaccountedTrust)}}, // missing sorts lowest: also 0
+		0,
+		bson.M{"$max": bson.A{0, bson.M{"$subtract": bson.A{"$unaccountedBytes", grown}}}},
+	}}
+	full := bson.M{"$and": bson.A{limit > 0, bson.M{"$gt": bson.A{bson.M{"$add": bson.A{usage, pending, DriveHeadroom}}, limit}}}}
 	_, err := s.drives().UpdateOne(ctx, bson.M{"_id": id}, bson.A{bson.M{"$set": bson.M{
-		"quotaLimit": limit, "quotaUsage": usage, "quotaCheckedAt": time.Now().UTC(), "unaccountedBytes": 0,
-		"status": bson.M{"$cond": bson.A{bson.M{"$in": bson.A{"$status", bson.A{DriveActive, DriveFull}}}, next, "$status"}},
+		"quotaLimit": limit, "quotaUsage": usage, "quotaCheckedAt": now,
+		"unaccountedBytes": pending,
+		"unaccountedSince": bson.M{"$cond": bson.A{bson.M{"$eq": bson.A{pending, 0}}, "$$REMOVE", "$unaccountedSince"}},
+		"status": bson.M{"$cond": bson.A{
+			bson.M{"$in": bson.A{"$status", bson.A{DriveActive, DriveFull}}},
+			bson.M{"$cond": bson.A{full, DriveFull, DriveActive}},
+			"$status",
+		}},
 	}}})
 	return err
 }
@@ -142,11 +159,12 @@ func (s *Store) ReserveOnDrive(ctx context.Context, id bson.ObjectID, n int64, n
 // ReleaseOnDrive ends a reservation; stored bytes stay counted until Google's
 // usage figure catches up at the next quota refresh.
 func (s *Store) ReleaseOnDrive(ctx context.Context, id bson.ObjectID, n int64, stored bool) error {
-	inc := bson.M{"reservedBytes": -n}
+	set := bson.M{"reservedBytes": bson.M{"$subtract": bson.A{"$reservedBytes", n}}}
 	if stored {
-		inc["unaccountedBytes"] = n
+		set["unaccountedBytes"] = bson.M{"$add": bson.A{bson.M{"$ifNull": bson.A{"$unaccountedBytes", 0}}, n}}
+		set["unaccountedSince"] = bson.M{"$ifNull": bson.A{"$unaccountedSince", time.Now().UTC()}}
 	}
-	_, err := s.drives().UpdateOne(ctx, bson.M{"_id": id}, bson.M{"$inc": inc})
+	_, err := s.drives().UpdateOne(ctx, bson.M{"_id": id}, bson.A{bson.M{"$set": set}})
 	return err
 }
 

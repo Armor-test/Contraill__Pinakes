@@ -51,3 +51,29 @@ func TestSealBindsPurposeAndID(t *testing.T) {
 		t.Fatal("different keys share a check value")
 	}
 }
+
+func TestPassphraseEnvelope(t *testing.T) {
+	env, err := SealPassphrase("correct horse battery", []byte(`{"masterKey":"secret"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(env.Data, []byte("secret")) {
+		t.Fatal("plaintext visible in envelope")
+	}
+	got, err := OpenPassphrase("correct horse battery", env)
+	if err != nil || string(got) != `{"masterKey":"secret"}` {
+		t.Fatalf("open: %q %v", got, err)
+	}
+	if _, err := OpenPassphrase("wrong horse battery", env); !errors.Is(err, ErrPassphrase) {
+		t.Fatalf("wrong passphrase: %v", err)
+	}
+	env.Data[0] ^= 1
+	if _, err := OpenPassphrase("correct horse battery", env); !errors.Is(err, ErrPassphrase) {
+		t.Fatalf("tampered data: %v", err)
+	}
+	env.Data[0] ^= 1
+	env.KDF.Memory = 1 << 30 // absurd cost from a crafted file
+	if _, err := OpenPassphrase("correct horse battery", env); !errors.Is(err, ErrPassphrase) {
+		t.Fatalf("unbounded KDF accepted: %v", err)
+	}
+}

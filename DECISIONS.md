@@ -133,3 +133,12 @@ Master key'in HMAC parmak izi DB'de saklanır. Sunucu farklı bir anahtarla baş
   - FULL kararı bekleyen yazımları da hesaba katar.
 - **Güvenilir proxy.** `PINAKES_CLIENT_IP_HEADER` yalnız bağlantı `PINAKES_TRUSTED_PROXIES` listesinden geliyorsa dikkate alınır. Zincirli header'da sağdan ilk güvenilmeyen adres seçilir; bozuk değerde bağlantının kendi adresi kullanılır. Liste boşken header hiç kullanılmaz ve açılışta uyarı verilir.
 - **Ertelenenler (M4):** MongoDB kimlik doğrulaması (keyFile + kullanıcı) ve paketten gerçek bir restore testi.
+
+## D-012 — Restore (2026-11-11)
+
+- `recovery` paketi export ve restore'u tek yerde toplar. Paket `store.ExportedCollections` içerir (settings, users, drives, entries, tombstones, garbage), artı master key ve parmak izi. Oturumlar, süren upload'lar, paylaşım linkleri, kasa ve audit pakete girmez.
+- `pinakes restore` (stdin + `PINAKES_RECOVERY_PASSPHRASE`) yalnız **taze** bir kuruluma yükler: users, drives veya entries boş değilse reddeder. Taze kurulumun ilk açılışta yazdığı settings belgesi silinir. Kurulumun kendi anahtarı hiçbir veriyi şifrelemediği için silinmez, `master.key.unused-<zaman>` olarak kenara alınır ve paketin anahtarı yazılır. Kullanıcı ve hesap rezervasyonları sıfırlanır.
+- Doğrulama:
+  - Otomatik test: dosyalar yüklenir, biri silinir, export alınır, DB ve veri dizini kaybedilir, restore edilir ve yeni bir engine dosyaları birebir okur. Silinmiş dosya geri gelmez, ikinci restore reddedilir.
+  - Pi'de container tatbikatı: export, `down -v`, taze yığın, `compose run app restore`, eski parolayla giriş 200.
+- Prosedür `docs/RECOVERY.md`'de.

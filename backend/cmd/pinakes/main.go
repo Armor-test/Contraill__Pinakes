@@ -19,6 +19,7 @@ import (
 	"github.com/Contraill/Pinakes/backend/internal/config"
 	"github.com/Contraill/Pinakes/backend/internal/drive"
 	"github.com/Contraill/Pinakes/backend/internal/keys"
+	"github.com/Contraill/Pinakes/backend/internal/recovery"
 	"github.com/Contraill/Pinakes/backend/internal/storage"
 	"github.com/Contraill/Pinakes/backend/internal/store"
 	"go.mongodb.org/mongo-driver/v2/bson"
@@ -31,6 +32,13 @@ func main() {
 	}
 	if len(os.Args) > 1 && os.Args[1] == "recovery-decrypt" {
 		os.Exit(recoveryDecrypt())
+	}
+	if len(os.Args) > 1 && os.Args[1] == "restore" {
+		if err := restore(); err != nil {
+			fmt.Fprintln(os.Stderr, "restore failed:", err)
+			os.Exit(1)
+		}
+		return
 	}
 	if err := run(); err != nil {
 		slog.Error("fatal", "error", err)
@@ -55,26 +63,53 @@ func healthcheck(addr string) int {
 	return 0
 }
 
-// recoveryDecrypt reads an encrypted recovery bundle on stdin and writes the
-// plaintext JSON to stdout. The passphrase comes from PINAKES_RECOVERY_PASSPHRASE.
-func recoveryDecrypt() int {
+// restore loads an encrypted recovery bundle (stdin) into the configured, empty
+// database and installs its master key in PINAKES_DATA_DIR.
+func restore() error {
+	plain, err := openBundle()
+	if err != nil {
+		return err
+	}
+	cfg, err := config.FromEnv()
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+	st, err := store.Connect(ctx, cfg.MongoURI, cfg.MongoDB)
+	if err != nil {
+		return err
+	}
+	defer st.Close(context.Background())
+	counts, err := recovery.Restore(ctx, st, plain, cfg.DataDir)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(os.Stderr, "restored %v into %q; master key in %s\n", counts, cfg.MongoDB, cfg.DataDir)
+	return nil
+}
+
+func openBundle() ([]byte, error) {
 	pass := os.Getenv("PINAKES_RECOVERY_PASSPHRASE")
 	if pass == "" {
-		fmt.Fprintln(os.Stderr, "usage: PINAKES_RECOVERY_PASSPHRASE=... pinakes recovery-decrypt < bundle.json > plain.json")
-		return 2
+		return nil, errors.New("set PINAKES_RECOVERY_PASSPHRASE and pass the bundle on stdin")
 	}
 	var env keys.Envelope
 	if err := json.NewDecoder(os.Stdin).Decode(&env); err != nil {
-		fmt.Fprintln(os.Stderr, "not a recovery bundle:", err)
-		return 1
+		return nil, fmt.Errorf("not a recovery bundle: %w", err)
 	}
-	plain, err := keys.OpenPassphrase(pass, &env)
+	return keys.OpenPassphrase(pass, &env)
+}
+
+// recoveryDecrypt reads an encrypted recovery bundle on stdin and writes the
+// plaintext JSON to stdout. The passphrase comes from PINAKES_RECOVERY_PASSPHRASE.
+func recoveryDecrypt() int {
+	plain, err := openBundle()
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
 	}
-	_, err = os.Stdout.Write(plain)
-	if err != nil {
+	if _, err := os.Stdout.Write(plain); err != nil {
 		return 1
 	}
 	return 0

@@ -11,6 +11,7 @@ import (
 	"github.com/Contraill/Pinakes/backend/internal/auth"
 	"github.com/Contraill/Pinakes/backend/internal/drive"
 	"github.com/Contraill/Pinakes/backend/internal/keys"
+	"github.com/Contraill/Pinakes/backend/internal/recovery"
 	"github.com/Contraill/Pinakes/backend/internal/store"
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"golang.org/x/oauth2"
@@ -299,16 +300,7 @@ func (s *Server) recoveryExport(w http.ResponseWriter, r *http.Request, owner *s
 		writeError(w, http.StatusUnauthorized, "invalid_credentials")
 		return
 	}
-	bundle, err := s.Store.ExportMetadata(r.Context())
-	if err != nil {
-		fail(w, r, err)
-		return
-	}
-	bundle["format"] = "pinakes-recovery/v1"
-	bundle["createdAt"] = time.Now().UTC()
-	bundle["masterKey"] = s.Keys.Export()
-	bundle["keyCheck"] = s.Keys.Check()
-	plain, err := json.Marshal(bundle)
+	plain, err := recovery.Export(r.Context(), s.Store, s.Keys)
 	if err != nil {
 		fail(w, r, err)
 		return

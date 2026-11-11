@@ -7,12 +7,16 @@ import (
 	"go.mongodb.org/mongo-driver/v2/bson"
 )
 
+// ExportedCollections are part of a recovery bundle. Sessions, uploads in
+// progress, share links, the credential vault and the audit log are not.
+var ExportedCollections = []string{"settings", "users", "drives", "entries", "tombstones", "garbage"}
+
 // ExportMetadata dumps the collections needed to rebuild the file index as
 // relaxed MongoDB Extended JSON (lossless, restorable with UnmarshalExtJSON).
 // Upload sessions are transient and left out.
 func (s *Store) ExportMetadata(ctx context.Context) (map[string]any, error) {
 	out := map[string]any{}
-	for _, name := range []string{"settings", "users", "drives", "entries", "tombstones", "garbage"} {
+	for _, name := range ExportedCollections {
 		cur, err := s.DB.Collection(name).Find(ctx, bson.M{})
 		if err != nil {
 			return nil, err

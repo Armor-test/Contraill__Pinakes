@@ -1,0 +1,163 @@
+package recovery
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/Contraill/Pinakes/backend/internal/drive"
+	"github.com/Contraill/Pinakes/backend/internal/format"
+	"github.com/Contraill/Pinakes/backend/internal/keys"
+	"github.com/Contraill/Pinakes/backend/internal/storage"
+	"github.com/Contraill/Pinakes/backend/internal/store"
+	"github.com/Contraill/Pinakes/backend/internal/store/storetest"
+	"go.mongodb.org/mongo-driver/v2/bson"
+)
+
+var ctx = context.Background()
+
+func sum(b []byte) string {
+	h := sha256.Sum256(b)
+	return hex.EncodeToString(h[:])
+}
+
+func put(t *testing.T, e *storage.Engine, owner bson.ObjectID, name string, data []byte) *store.Entry {
+	t.Helper()
+	u, err := e.CreateUpload(ctx, owner, nil, name, int64(len(data)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range u.ChunkCount {
+		part := data[i*format.ChunkSize : min(len(data), (i+1)*format.ChunkSize)]
+		if err := e.PutChunk(ctx, owner, u.ID, i, bytes.NewReader(part), int64(len(part)), sum(part)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f, err := e.Complete(ctx, owner, u.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return f
+}
+
+// The DB and the data directory are lost; only the Drive objects and the
+// encrypted bundle survive. Restoring must bring every file back byte-exact.
+func TestRestoreAfterTotalDatabaseLoss(t *testing.T) {
+	oldDir := t.TempDir()
+	master, _, err := keys.LoadOrCreate(filepath.Join(oldDir, "master.key"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldDB := storetest.New(t)
+	acc := &store.DriveAccount{ID: bson.NewObjectID(), Email: "pool@example.com", Status: store.DriveActive}
+	if err := oldDB.CreateDrive(ctx, acc); err != nil {
+		t.Fatal(err)
+	}
+	survivingDrive := drive.NewFakeDrive(0) // Google keeps the objects
+	pool := &storage.StaticPool{Providers: map[bson.ObjectID]drive.Provider{acc.ID: survivingDrive}}
+	old := &storage.Engine{Store: oldDB, Keys: master, Drives: pool}
+	owner, _ := oldDB.CreateUser(ctx, "owner", "hash", store.RoleOwner, 1<<40)
+
+	big := make([]byte, format.ChunkSize+12345)
+	_, _ = rand.Read(big)
+	small := []byte("small but important")
+	bigFile := put(t, old, owner.ID, "big.bin", big)
+	smallFile := put(t, old, owner.ID, "small.txt", small)
+	gone := put(t, old, owner.ID, "deleted.txt", []byte("deleted before the backup"))
+	if err := oldDB.DeleteEntry(ctx, owner.ID, gone.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	plain, err := Export(ctx, oldDB, master)
+	if err != nil {
+		t.Fatal(err)
+	}
+	env, err := keys.SealPassphrase("bundle passphrase!", plain)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// --- disaster: oldDB and oldDir are gone ---
+
+	newDB := storetest.New(t)
+	newDir := t.TempDir()
+	opened, err := keys.OpenPassphrase("bundle passphrase!", env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	counts, err := Restore(ctx, newDB, opened, newDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if counts["entries"] != 2 || counts["users"] != 1 || counts["drives"] != 1 || counts["tombstones"] != 1 {
+		t.Fatalf("restored counts = %v", counts)
+	}
+
+	newMaster, created, err := keys.LoadOrCreate(filepath.Join(newDir, "master.key"))
+	if err != nil || created || newMaster.Check() != master.Check() {
+		t.Fatalf("master key not recovered: created=%v err=%v", created, err)
+	}
+	if err := newDB.EnsureKeyCheck(ctx, newMaster.Check()); err != nil {
+		t.Fatal(err)
+	}
+	fresh := &storage.Engine{Store: newDB, Keys: newMaster, Drives: pool}
+	for _, tc := range []struct {
+		f    *store.Entry
+		want []byte
+	}{{bigFile, big}, {smallFile, small}} {
+		restored, err := newDB.Entry(ctx, owner.ID, tc.f.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out bytes.Buffer
+		if err := fresh.Download(ctx, restored, &out); err != nil {
+			t.Fatalf("%s: %v", tc.f.Name, err)
+		}
+		if sum(out.Bytes()) != sum(tc.want) {
+			t.Fatalf("%s: restored content differs", tc.f.Name)
+		}
+	}
+	if _, err := newDB.Entry(ctx, owner.ID, gone.ID); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("a file deleted before the backup came back: %v", err)
+	}
+	u, _ := newDB.UserByID(ctx, owner.ID)
+	if u.UsedBytes != int64(len(big)+len(small)) || u.ReservedBytes != 0 {
+		t.Fatalf("quota after restore: used=%d reserved=%d", u.UsedBytes, u.ReservedBytes)
+	}
+
+	// Restoring twice, or over a different key, is refused.
+	if _, err := Restore(ctx, newDB, opened, newDir); !errors.Is(err, ErrNotEmpty) {
+		t.Fatalf("restore into a used database: %v", err)
+	}
+	// A fresh install has already created its own key and key check: the
+	// unused key is moved aside, and the restored key and check take over.
+	freshDir := t.TempDir()
+	freshKey, _, err := keys.LoadOrCreate(filepath.Join(freshDir, "master.key"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	freshDB := storetest.New(t)
+	if err := freshDB.EnsureKeyCheck(ctx, freshKey.Check()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Restore(ctx, freshDB, opened, freshDir); err != nil {
+		t.Fatalf("restore into a fresh install: %v", err)
+	}
+	if err := freshDB.EnsureKeyCheck(ctx, master.Check()); err != nil {
+		t.Fatalf("restored key check: %v", err)
+	}
+	if m, _ := filepath.Glob(filepath.Join(freshDir, "master.key.unused-*")); len(m) != 1 {
+		t.Fatalf("unused fresh key must be kept aside, found %v", m)
+	}
+	if _, err := Restore(ctx, storetest.New(t), []byte(`{"format":"something else"}`), t.TempDir()); !errors.Is(err, ErrBadBundle) {
+		t.Fatalf("foreign bundle: %v", err)
+	}
+	if b, _ := os.ReadFile(filepath.Join(newDir, "master.key")); bytes.Contains(b, []byte(" ")) {
+		t.Fatal("unexpected key file content")
+	}
+}

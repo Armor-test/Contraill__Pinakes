@@ -15,7 +15,7 @@ Pinakes needs **no domain, reverse proxy or internet exposure**. Run it on a hom
 - Share links (off by default): optional password, expiry and download limit, with HTTP Range so videos can seek.
 - Optional encrypted vault for each Drive's sign-in details. Revealing them needs the owner password and is logged.
 - Garbage collection for deleted files and abandoned uploads, plus a security log.
-- Recovery bundle export (master key and metadata): needs the owner's password and is encrypted with a separate passphrase (Argon2id + AES-256-GCM). Decrypt it with `PINAKES_RECOVERY_PASSPHRASE=… pinakes recovery-decrypt < bundle.json`.
+- Encrypted recovery bundles (master key and metadata): export from Settings, then restore onto a fresh installation with `pinakes restore`. See [docs/RECOVERY.md](docs/RECOVERY.md).
 - Web UI in English, with Turkish selectable in Settings.
 
 ## Quick start (Docker)
@@ -79,7 +79,7 @@ Each installation uses its own Google Cloud project and OAuth client; Pinakes sh
 
 ## Documentation
 
-[ARCHITECTURE.md](ARCHITECTURE.md) · [DECISIONS.md](DECISIONS.md) · [TASKS.md](TASKS.md) · [Google OAuth setup](docs/GOOGLE_OAUTH_SETUP.md) · API: [backend/api/openapi.yaml](backend/api/openapi.yaml)
+[ARCHITECTURE.md](ARCHITECTURE.md) · [DECISIONS.md](DECISIONS.md) · [TASKS.md](TASKS.md) · [Google OAuth setup](docs/GOOGLE_OAUTH_SETUP.md) · [Backup and recovery](docs/RECOVERY.md) · API: [backend/api/openapi.yaml](backend/api/openapi.yaml)
 
 ## Acknowledgements
 

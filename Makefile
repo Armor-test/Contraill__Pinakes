@@ -1,15 +1,21 @@
 .PHONY: up down test test-unit e2e build-arm64 test-remote-db deploy e2e-remote
 
-up:            ## Build and start app + MongoDB on http://localhost:8080
+up: .env       ## Build and start app + MongoDB on http://localhost:8080
 	docker compose up --build -d --wait
+
+.env:          # random MongoDB password for the local stack (gitignored)
+	@printf 'PINAKES_MONGO_PASSWORD=%s\n' "$$(head -c 64 /dev/urandom | base64 | tr -dc A-Za-z0-9 | head -c 32)" > .env
+	@chmod 600 .env
 
 down:
 	docker compose down
 
 # --- Container-only checks (CI, or any machine with Docker) -------------------
 # Tests use their own compose projects, so they never touch the dev stack's data.
-TEST = docker compose -p pinakes-test --profile test
-E2E  = PINAKES_SETUP_TOKEN=e2e-setup-token PINAKES_COOKIE_SECURE=false PINAKES_PORT=8081 PINAKES_FAKE_DRIVE=1 \
+# Throwaway stacks use a throwaway database password.
+THROWAWAY_DB = PINAKES_MONGO_PASSWORD=throwawaytestpassword
+TEST = $(THROWAWAY_DB) docker compose -p pinakes-test --profile test
+E2E  = $(THROWAWAY_DB) PINAKES_SETUP_TOKEN=e2e-setup-token PINAKES_COOKIE_SECURE=false PINAKES_PORT=8081 PINAKES_FAKE_DRIVE=1 \
        docker compose -p pinakes-e2e --profile e2e
 
 test:          ## Go unit + Mongo integration, gofmt/vet, web lint/build, OpenAPI lint
@@ -44,15 +50,17 @@ ship: need-remote build-arm64
 	ssh $(REMOTE) 'cd $(REMOTE_DIR) && docker build -q -t pinakes:local -f deploy/Dockerfile.prebuilt . >/dev/null'
 
 SECRETS ?= $(HOME)/.config/pinakes/google-oauth.env
+CASAOS_SECRETS = /DATA/AppData/pinakes/secrets.env
 deploy: ship   ## Install/update the CasaOS app on $(REMOTE) (port 8080)
-	@if [ -f "$(SECRETS)" ]; then ssh $(REMOTE) 'sudo install -D -m 0600 /dev/stdin /DATA/AppData/pinakes/secrets.env' < "$(SECRETS)"; fi
+	@{ [ -f "$(SECRETS)" ] && cat "$(SECRETS)"; true; } | ssh $(REMOTE) 'sudo sh $(REMOTE_DIR)/deploy/casaos/secrets.sh $(CASAOS_SECRETS)'
 	ssh $(REMOTE) 'sed "s/__HOST__/$(REMOTE_HOST)/g" $(REMOTE_DIR)/deploy/casaos/docker-compose.yml | \
 	  sudo install -D -m 0644 /dev/stdin /var/lib/casaos/apps/pinakes/docker-compose.yml && \
 	  sudo mkdir -p /DATA/AppData/pinakes/mongo /DATA/AppData/pinakes/data && \
 	  sudo chown 65532:65532 /DATA/AppData/pinakes/data && sudo chmod 700 /DATA/AppData/pinakes/data && \
+	  sudo sh $(REMOTE_DIR)/deploy/casaos/enable-mongo-auth.sh $(CASAOS_SECRETS) && \
 	  sudo docker compose -p pinakes -f /var/lib/casaos/apps/pinakes/docker-compose.yml up -d --wait'
 
-E2E_REMOTE = cd $(REMOTE_DIR) && PINAKES_SETUP_TOKEN=e2e-setup-token PINAKES_COOKIE_SECURE=false PINAKES_PORT=8081 PINAKES_FAKE_DRIVE=1 docker compose -p pinakes-e2e
+E2E_REMOTE = cd $(REMOTE_DIR) && $(THROWAWAY_DB) PINAKES_SETUP_TOKEN=e2e-setup-token PINAKES_COOKIE_SECURE=false PINAKES_PORT=8081 PINAKES_FAKE_DRIVE=1 docker compose -p pinakes-e2e
 e2e-remote: ship ## Throwaway stack on $(REMOTE):8081, Playwright runs locally
 	ssh $(REMOTE) '$(E2E_REMOTE) up -d --wait --no-build app'
 	cd web && PINAKES_E2E_URL=http://$(REMOTE_HOST):8081 \

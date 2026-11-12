@@ -21,7 +21,7 @@ Pinakes needs **no domain, reverse proxy or internet exposure**. Run it on a hom
 ## Quick start (Docker)
 
 ```sh
-make up        # app + MongoDB replica set on http://localhost:8080
+make up        # app + MongoDB replica set (auth on; password in .env) on http://localhost:8080
 docker compose logs app | grep setup_token   # use it to create the owner in the web UI
 ```
 
@@ -47,7 +47,7 @@ make deploy         REMOTE=<ssh-host>  # cross-compile arm64, ship, install/upda
 make e2e-remote     REMOTE=<ssh-host>  # throwaway stack on the host (port 8081), Playwright locally
 ```
 
-`make deploy` installs Pinakes as a CasaOS app under `/var/lib/casaos/apps/pinakes`, with data in `/DATA/AppData/pinakes`. If `~/.config/pinakes/google-oauth.env` exists, it is copied to the host as a root-only `secrets.env`.
+`make deploy` installs Pinakes as a CasaOS app under `/var/lib/casaos/apps/pinakes`, with data in `/DATA/AppData/pinakes`. Secrets live in a root-only `/DATA/AppData/pinakes/secrets.env`: a MongoDB password is generated on the first deploy, and `~/.config/pinakes/google-oauth.env` (if present) is merged in. Installs made before MongoDB authentication are migrated on the next deploy (the user is created, then auth is switched on).
 
 For backend-only work you can also run `cd backend && go run ./cmd/pinakes` with `cd web && npm run dev`; Vite proxies `/api` to `:8080`.
 
@@ -58,6 +58,7 @@ For backend-only work you can also run `cd backend && go run ./cmd/pinakes` with
 | `PINAKES_ADDR` | `:8080` | listen address |
 | `PINAKES_MONGO_URI` | `mongodb://localhost:27017/?directConnection=true` | must point at a replica set |
 | `PINAKES_MONGO_DB` | `pinakes` | |
+| `PINAKES_MONGO_USERNAME` / `_PASSWORD` | empty | MongoDB credentials (authSource `admin`); the Compose and CasaOS setups enable auth |
 | `PINAKES_DATA_DIR` | `/data` | holds `master.key`; **back it up** (Settings → Recovery bundle) |
 | `PINAKES_WEB_DIR` | empty | built SPA to serve |
 | `PINAKES_APP_URL` | empty | where users open the UI (optional; used as the default share link base) |

@@ -4,19 +4,23 @@ services:
     # MongoDB's recommended file-handle limit; WiredTiger aborts on EMFILE.
     ulimits:
       nofile: { soft: 64000, hard: 64000 }
-    # Small cache: metadata only, and the target is a shared Raspberry Pi.
-    command: ["--replSet", "rs0", "--bind_ip_all", "--wiredTigerCacheSizeGB", "0.25"]
+    # Auth on a single-member replica set needs a keyFile; members never change,
+    # so a fresh one is generated at every start and never stored.
+    entrypoint: ["bash", "-c", "head -c 756 /dev/urandom | base64 > /tmp/keyfile && chmod 400 /tmp/keyfile && chown 999:999 /tmp/keyfile && exec docker-entrypoint.sh \"$$@\"", "--"]
+    command: ["mongod", "--replSet", "rs0", "--bind_ip_all", "--keyFile", "/tmp/keyfile", "--wiredTigerCacheSizeGB", "0.25"]
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: pinakes
+      MONGO_INITDB_ROOT_PASSWORD: ${PINAKES_MONGO_PASSWORD:?set PINAKES_MONGO_PASSWORD (make up writes one to .env)}
     volumes:
       - mongo-data:/data/db
     # Not published to the host. Initiates the single-node replica set on first
     # boot and reports healthy only once this node is a writable primary.
     healthcheck:
       test:
-        - CMD
-        - mongosh
-        - --quiet
-        - --eval
-        - "if (!db.hello().isWritablePrimary) { try { rs.initiate({_id: 'rs0', members: [{_id: 0, host: 'mongo:27017'}]}) } catch (e) {} quit(1) }"
+        - CMD-SHELL
+        - >-
+          mongosh --quiet -u "$$MONGO_INITDB_ROOT_USERNAME" -p "$$MONGO_INITDB_ROOT_PASSWORD" --authenticationDatabase admin
+          --eval "if (!db.hello().isWritablePrimary) { try { rs.initiate({_id: 'rs0', members: [{_id: 0, host: 'mongo:27017'}]}) } catch (e) {} quit(1) }"
       interval: 5s
       timeout: 10s
       retries: 30
@@ -27,6 +31,8 @@ services:
     image: ${PINAKES_IMAGE:-pinakes:local}
     environment:
       PINAKES_MONGO_URI: mongodb://mongo:27017/?replicaSet=rs0
+      PINAKES_MONGO_USERNAME: pinakes
+      PINAKES_MONGO_PASSWORD: ${PINAKES_MONGO_PASSWORD:?set PINAKES_MONGO_PASSWORD (make up writes one to .env)}
       PINAKES_SETUP_TOKEN: ${PINAKES_SETUP_TOKEN:-}
       PINAKES_COOKIE_SECURE: ${PINAKES_COOKIE_SECURE:-true}
       PINAKES_APP_URL: ${PINAKES_APP_URL:-}
@@ -61,7 +67,7 @@ services:
       - ./backend:/src/backend
       - go-cache:/go/pkg/mod
     environment:
-      PINAKES_TEST_MONGO_URI: mongodb://mongo:27017/?replicaSet=rs0
+      PINAKES_TEST_MONGO_URI: mongodb://pinakes:${PINAKES_MONGO_PASSWORD:?}@mongo:27017/?replicaSet=rs0&authSource=admin
       PINAKES_REQUIRE_MONGO: "1"
     command: ["sh", "-c", "test -z \"$$(gofmt -l .)\" || { gofmt -l .; exit 1; }; go vet ./... && go test -race -count=1 ./..."]
     depends_on:

@@ -3,6 +3,7 @@ package config
 import (
 	"fmt"
 	"net/netip"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -12,7 +13,10 @@ type Config struct {
 	Addr     string // HTTP listen address
 	MongoURI string
 	MongoDB  string
-	WebDir   string // built SPA directory; empty disables static serving
+	// Optional credentials, kept out of the URI so passwords need no escaping.
+	MongoUsername string
+	MongoPassword string
+	WebDir        string // built SPA directory; empty disables static serving
 
 	SetupToken     string // first-owner token; random and logged when empty
 	CookieSecure   bool   // false only for plain-HTTP LAN access without TLS
@@ -43,6 +47,8 @@ func FromEnv() (Config, error) {
 		Addr:             env("PINAKES_ADDR", ":8080"),
 		MongoURI:         env("PINAKES_MONGO_URI", "mongodb://localhost:27017/?directConnection=true"),
 		MongoDB:          env("PINAKES_MONGO_DB", "pinakes"),
+		MongoUsername:    os.Getenv("PINAKES_MONGO_USERNAME"),
+		MongoPassword:    os.Getenv("PINAKES_MONGO_PASSWORD"),
 		WebDir:           os.Getenv("PINAKES_WEB_DIR"),
 		SetupToken:       os.Getenv("PINAKES_SETUP_TOKEN"),
 		CookieSecure:     env("PINAKES_COOKIE_SECURE", "true") != "false",
@@ -90,4 +96,23 @@ func envInt(key string, def int64) int64 {
 		return n
 	}
 	return def
+}
+
+// MongoConnURI returns MongoURI with the configured credentials (authSource
+// admin) filled in, or MongoURI unchanged when no username is set.
+func (c Config) MongoConnURI() (string, error) {
+	if c.MongoUsername == "" {
+		return c.MongoURI, nil
+	}
+	u, err := url.Parse(c.MongoURI)
+	if err != nil {
+		return "", fmt.Errorf("PINAKES_MONGO_URI: %w", err)
+	}
+	u.User = url.UserPassword(c.MongoUsername, c.MongoPassword)
+	q := u.Query()
+	if q.Get("authSource") == "" {
+		q.Set("authSource", "admin")
+	}
+	u.RawQuery = q.Encode()
+	return u.String(), nil
 }

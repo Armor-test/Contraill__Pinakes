@@ -76,7 +76,11 @@ func restore() error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
-	st, err := store.Connect(ctx, cfg.MongoURI, cfg.MongoDB)
+	mongoURI, err := cfg.MongoConnURI()
+	if err != nil {
+		return err
+	}
+	st, err := store.Connect(ctx, mongoURI, cfg.MongoDB)
 	if err != nil {
 		return err
 	}
@@ -137,7 +141,11 @@ func run() error {
 
 	connectCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	st, err := store.Connect(connectCtx, cfg.MongoURI, cfg.MongoDB)
+	mongoURI, err := cfg.MongoConnURI()
+	if err != nil {
+		return err
+	}
+	st, err := store.Connect(connectCtx, mongoURI, cfg.MongoDB)
 	if err != nil {
 		return err
 	}

@@ -8,7 +8,15 @@ services:
     ulimits:
       nofile: { soft: 64000, hard: 64000 }
     container_name: pinakes-mongo
-    command: ["--replSet", "rs0", "--bind_ip_all", "--wiredTigerCacheSizeGB", "0.25"]
+    # Auth on a single-member replica set needs a keyFile; members never change,
+    # so a fresh one is generated at every start and never stored.
+    entrypoint: ["bash", "-c", "head -c 756 /dev/urandom | base64 > /tmp/keyfile && chmod 400 /tmp/keyfile && chown 999:999 /tmp/keyfile && exec docker-entrypoint.sh \"$$@\"", "--"]
+    command: ["mongod", "--replSet", "rs0", "--bind_ip_all", "--keyFile", "/tmp/keyfile", "--wiredTigerCacheSizeGB", "0.25"]
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: pinakes # password: MONGO_INITDB_ROOT_PASSWORD in secrets.env
+    env_file:
+      - path: /DATA/AppData/pinakes/secrets.env
+        required: true
     restart: unless-stopped
     volumes:
       - type: bind
@@ -16,11 +24,10 @@ services:
         target: /data/db
     healthcheck:
       test:
-        - CMD
-        - mongosh
-        - --quiet
-        - --eval
-        - "if (!db.hello().isWritablePrimary) { try { rs.initiate({_id: 'rs0', members: [{_id: 0, host: 'mongo:27017'}]}) } catch (e) {} quit(1) }"
+        - CMD-SHELL
+        - >-
+          mongosh --quiet -u "$$MONGO_INITDB_ROOT_USERNAME" -p "$$MONGO_INITDB_ROOT_PASSWORD" --authenticationDatabase admin
+          --eval "if (!db.hello().isWritablePrimary) { try { rs.initiate({_id: 'rs0', members: [{_id: 0, host: 'mongo:27017'}]}) } catch (e) {} quit(1) }"
       interval: 5s
       timeout: 10s
       retries: 30
@@ -32,6 +39,7 @@ services:
     restart: unless-stopped
     environment:
       PINAKES_MONGO_URI: mongodb://mongo:27017/?replicaSet=rs0
+      PINAKES_MONGO_USERNAME: pinakes # password: PINAKES_MONGO_PASSWORD in secrets.env
       # Plain HTTP on LAN/Tailscale until TLS is set up (M4); browsers drop
       # Secure cookies on http:// origins other than localhost.
       PINAKES_COOKIE_SECURE: "false"
@@ -42,9 +50,9 @@ services:
       PINAKES_APP_URL: ""
       PINAKES_SHARE_BASE_URL: ""
     env_file:
-      # PINAKES_GOOGLE_CLIENT_ID / PINAKES_GOOGLE_CLIENT_SECRET (root-only, 0600)
+      # Root-only (0600): PINAKES_MONGO_PASSWORD, PINAKES_GOOGLE_CLIENT_ID/SECRET
       - path: /DATA/AppData/pinakes/secrets.env
-        required: false
+        required: true
     volumes:
       - type: bind
         source: /DATA/AppData/pinakes/data

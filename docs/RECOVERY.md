@@ -32,10 +32,14 @@ The drill below has been run end to end. Use a **fresh** installation: restore r
    ```sh
    sudo docker run --rm -i --network pinakes_default \
      -v /DATA/AppData/pinakes/data:/data \
+     --env-file /DATA/AppData/pinakes/secrets.env \
+     -e PINAKES_MONGO_USERNAME=pinakes \
      -e PINAKES_MONGO_URI='mongodb://mongo:27017/?replicaSet=rs0' \
      -e PINAKES_RECOVERY_PASSPHRASE='<your bundle passphrase>' \
      pinakes:local restore < pinakes-recovery-YYYYMMDD-HHMMSS.json
    ```
+
+   `secrets.env` holds the MongoDB password of the new installation. The old installation's database password is not needed, because the bundle carries data, not database users.
 
    The command prints what it restored. It installs the bundle's master key. The fresh install's own unused key is kept as `master.key.unused-<time>`; nothing was encrypted with it, so you can delete it later.
 

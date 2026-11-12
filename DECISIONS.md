@@ -142,3 +142,16 @@ Master key'in HMAC parmak izi DB'de saklanır. Sunucu farklı bir anahtarla baş
   - Otomatik test: dosyalar yüklenir, biri silinir, export alınır, DB ve veri dizini kaybedilir, restore edilir ve yeni bir engine dosyaları birebir okur. Silinmiş dosya geri gelmez, ikinci restore reddedilir.
   - Pi'de container tatbikatı: export, `down -v`, taze yığın, `compose run app restore`, eski parolayla giriş 200.
 - Prosedür `docs/RECOVERY.md`'de.
+
+## D-013 — MongoDB kimlik doğrulaması (2026-11-12)
+
+- Mongo `--keyFile` ile auth açık çalışır. Tek üyeli replica set'te üyeler değişmediği için keyFile her açılışta container içinde rastgele üretilir ve hiçbir yere kaydedilmez.
+- Kullanıcı adı `pinakes`'tır (rol `root`, authSource `admin`). Mongo yalnız Compose ağında olduğu için ayrı, kısıtlı bir uygulama kullanıcısı şimdilik eklenmedi.
+- Uygulama kimlik bilgilerini `PINAKES_MONGO_USERNAME` ve `PINAKES_MONGO_PASSWORD` değişkenlerinden okur ve URI'ye kaçışlı olarak ekler; parola URI'ye elle yazılmaz.
+- **CasaOS:**
+  - `deploy/casaos/secrets.sh` root'a özel `secrets.env` dosyasını birleştirir: OAuth anahtarlarını günceller, Mongo parolasını ilk seferde üretir (alfanümerik) ve `MONGO_INITDB_ROOT_PASSWORD`'ü ona eşitler.
+  - Yeni kurulumlarda kullanıcıyı imajın `MONGO_INITDB_*` değişkenleri oluşturur.
+  - Auth'tan önce kurulmuş sistemlerde `enable-mongo-auth.sh`, çalışan kimliksiz Mongo'ya auth açılmadan önce kullanıcıyı ekler.
+  - Her iki script de idempotenttir. Mevcut Pi kurulumunda geçiş yapıldı; kimliksiz yazma artık reddediliyor.
+- **Dev/CI:** `make up` rastgele parolayı `.env` dosyasına (gitignore'da) yazar. Test ve E2E yığınları sabit, tek kullanımlık bir parola kullanır. `test-remote-db` testleri ise ayrı, kimliksiz ve geçici bir Mongo kullanır.
+- **Restore:** yeni kurulumun parolasıyla çalışır, çünkü paket DB kullanıcılarını değil veriyi taşır.

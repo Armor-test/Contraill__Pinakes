@@ -3,8 +3,9 @@
 up: .env       ## Build and start app + MongoDB on http://localhost:8080
 	docker compose up --build -d --wait
 
-.env:          # random MongoDB password for the local stack (gitignored)
-	@printf 'PINAKES_MONGO_PASSWORD=%s\n' "$$(head -c 64 /dev/urandom | base64 | tr -dc A-Za-z0-9 | head -c 32)" > .env
+.env:          # random MongoDB passwords for the local stack (gitignored)
+	@for k in PINAKES_MONGO_ROOT_PASSWORD PINAKES_MONGO_PASSWORD; do \
+	  printf '%s=%s\n' $$k "$$(head -c 64 /dev/urandom | base64 | tr -dc A-Za-z0-9 | head -c 32)"; done > .env
 	@chmod 600 .env
 
 down:
@@ -13,7 +14,7 @@ down:
 # --- Container-only checks (CI, or any machine with Docker) -------------------
 # Tests use their own compose projects, so they never touch the dev stack's data.
 # Throwaway stacks use a throwaway database password.
-THROWAWAY_DB = PINAKES_MONGO_PASSWORD=throwawaytestpassword
+THROWAWAY_DB = PINAKES_MONGO_ROOT_PASSWORD=throwawayrootpassword PINAKES_MONGO_PASSWORD=throwawayapppassword
 TEST = $(THROWAWAY_DB) docker compose -p pinakes-test --profile test
 E2E  = $(THROWAWAY_DB) PINAKES_SETUP_TOKEN=e2e-setup-token PINAKES_COOKIE_SECURE=false PINAKES_PORT=8081 PINAKES_FAKE_DRIVE=1 \
        docker compose -p pinakes-e2e --profile e2e

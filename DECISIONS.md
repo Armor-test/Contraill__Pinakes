@@ -146,7 +146,11 @@ Master key'in HMAC parmak izi DB'de saklanır. Sunucu farklı bir anahtarla baş
 ## D-013 — MongoDB kimlik doğrulaması (2026-11-12)
 
 - Mongo `--keyFile` ile auth açık çalışır. Tek üyeli replica set'te üyeler değişmediği için keyFile her açılışta container içinde rastgele üretilir ve hiçbir yere kaydedilmez.
-- Kullanıcı adı `pinakes`'tır (rol `root`, authSource `admin`). Mongo yalnız Compose ağında olduğu için ayrı, kısıtlı bir uygulama kullanıcısı şimdilik eklenmedi.
+- İki kullanıcı vardır:
+  - Root `pinakes` (`MONGO_INITDB_ROOT_PASSWORD`): yalnız health check ve yönetim işleri için.
+  - Uygulama `pinakes_app` (`PINAKES_MONGO_PASSWORD`): yalnız `pinakes` veritabanında `readWrite`. Pi'de doğrulandı: başka veritabanına yazamaz, admin kullanıcılarını okuyamaz, kullanıcı oluşturamaz.
+- Uygulama kullanıcısını Mongo'nun health check'i, eksikse oluşturur. Böylece CasaOS Start/Restart dahil her yolda dış script gerekmez ve uygulama, kullanıcı hazır olana kadar başlamaz (`depends_on: service_healthy`). Parolayı değiştirmek için kullanıcı DB'de elle güncellenmelidir.
+- Eski kurulumlarda tek parola vardı. `secrets.sh` root parolasını korur, uygulamaya yeni bir parola üretir. Pi'de geçiş yapıldı; master key ve root parolası değişmedi.
 - Uygulama kimlik bilgilerini `PINAKES_MONGO_USERNAME` ve `PINAKES_MONGO_PASSWORD` değişkenlerinden okur ve URI'ye kaçışlı olarak ekler; parola URI'ye elle yazılmaz.
 - **CasaOS:**
   - `deploy/casaos/secrets.sh` root'a özel `secrets.env` dosyasını birleştirir: OAuth anahtarlarını günceller, Mongo parolasını ilk seferde üretir (alfanümerik) ve `MONGO_INITDB_ROOT_PASSWORD`'ü ona eşitler.

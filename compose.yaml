@@ -10,7 +10,8 @@ services:
     command: ["mongod", "--replSet", "rs0", "--bind_ip_all", "--keyFile", "/tmp/keyfile", "--wiredTigerCacheSizeGB", "0.25"]
     environment:
       MONGO_INITDB_ROOT_USERNAME: pinakes
-      MONGO_INITDB_ROOT_PASSWORD: ${PINAKES_MONGO_PASSWORD:?set PINAKES_MONGO_PASSWORD (make up writes one to .env)}
+      MONGO_INITDB_ROOT_PASSWORD: ${PINAKES_MONGO_ROOT_PASSWORD:?set PINAKES_MONGO_ROOT_PASSWORD (make up writes one to .env)}
+      PINAKES_MONGO_PASSWORD: ${PINAKES_MONGO_PASSWORD:?set PINAKES_MONGO_PASSWORD (make up writes one to .env)} # the health check creates pinakes_app with it
     volumes:
       - mongo-data:/data/db
     # Not published to the host. Initiates the single-node replica set on first
@@ -20,7 +21,10 @@ services:
         - CMD-SHELL
         - >-
           mongosh --quiet -u "$$MONGO_INITDB_ROOT_USERNAME" -p "$$MONGO_INITDB_ROOT_PASSWORD" --authenticationDatabase admin
-          --eval "if (!db.hello().isWritablePrimary) { try { rs.initiate({_id: 'rs0', members: [{_id: 0, host: 'mongo:27017'}]}) } catch (e) {} quit(1) }"
+          --eval "if (!db.hello().isWritablePrimary) { try { rs.initiate({_id: 'rs0', members: [{_id: 0, host: 'mongo:27017'}]}) } catch (e) {} quit(1) }
+          const a = db.getSiblingDB('admin');
+          if (!a.getUser('pinakes_app')) a.createUser({user: 'pinakes_app', pwd: process.env.PINAKES_MONGO_PASSWORD,
+          roles: [{role: 'readWrite', db: 'pinakes'}]})"
       interval: 5s
       timeout: 10s
       retries: 30
@@ -31,7 +35,7 @@ services:
     image: ${PINAKES_IMAGE:-pinakes:local}
     environment:
       PINAKES_MONGO_URI: mongodb://mongo:27017/?replicaSet=rs0
-      PINAKES_MONGO_USERNAME: pinakes
+      PINAKES_MONGO_USERNAME: pinakes_app
       PINAKES_MONGO_PASSWORD: ${PINAKES_MONGO_PASSWORD:?set PINAKES_MONGO_PASSWORD (make up writes one to .env)}
       PINAKES_SETUP_TOKEN: ${PINAKES_SETUP_TOKEN:-}
       PINAKES_COOKIE_SECURE: ${PINAKES_COOKIE_SECURE:-true}
@@ -67,7 +71,8 @@ services:
       - ./backend:/src/backend
       - go-cache:/go/pkg/mod
     environment:
-      PINAKES_TEST_MONGO_URI: mongodb://pinakes:${PINAKES_MONGO_PASSWORD:?}@mongo:27017/?replicaSet=rs0&authSource=admin
+      # Tests create and drop their own databases, so they use the root user.
+      PINAKES_TEST_MONGO_URI: mongodb://pinakes:${PINAKES_MONGO_ROOT_PASSWORD:?}@mongo:27017/?replicaSet=rs0&authSource=admin
       PINAKES_REQUIRE_MONGO: "1"
     command: ["sh", "-c", "test -z \"$$(gofmt -l .)\" || { gofmt -l .; exit 1; }; go vet ./... && go test -race -count=1 ./..."]
     depends_on:

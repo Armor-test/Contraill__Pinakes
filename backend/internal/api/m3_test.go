@@ -259,3 +259,37 @@ func TestDisableDriveStopsNewUploads(t *testing.T) {
 		t.Fatalf("existing file on a disabled drive must stay readable: %d", code)
 	}
 }
+
+func TestPasswordLengthChangeAndReset(t *testing.T) {
+	e := newEnv(t)
+	owner := e.owner()
+	owner.must(200, "PATCH", "/api/v1/admin/settings", map[string]bool{"registrationOpen": true})
+	e.client().must(400, "POST", "/api/v1/auth/register", map[string]string{"username": "shorty", "password": "12345"})
+	alice := e.client()
+	aliceID := alice.must(201, "POST", "/api/v1/auth/register", map[string]string{"username": "alice", "password": "123456"})["id"].(string)
+
+	// Changing your own password ends your other sessions but keeps this one.
+	otherDevice := e.client()
+	otherDevice.must(200, "POST", "/api/v1/auth/login", map[string]string{"username": "alice", "password": "123456"})
+	alice.must(401, "POST", "/api/v1/auth/password", map[string]string{"currentPassword": "wrong!", "newPassword": "abcdef"})
+	alice.must(400, "POST", "/api/v1/auth/password", map[string]string{"currentPassword": "123456", "newPassword": "abc"})
+	alice.must(204, "POST", "/api/v1/auth/password", map[string]string{"currentPassword": "123456", "newPassword": "abcdef"})
+	alice.must(200, "GET", "/api/v1/auth/me", nil)
+	otherDevice.must(401, "GET", "/api/v1/auth/me", nil)
+	e.client().must(401, "POST", "/api/v1/auth/login", map[string]string{"username": "alice", "password": "123456"})
+
+	// The owner resets a forgotten password to a one-time temporary one.
+	bob, _ := e.user(owner, "bob")
+	bob.must(403, "POST", "/api/v1/admin/users/"+aliceID+"/reset-password", nil)
+	temp := owner.must(200, "POST", "/api/v1/admin/users/"+aliceID+"/reset-password", nil)["temporaryPassword"].(string)
+	if len(temp) != 12 {
+		t.Fatalf("temporary password %q", temp)
+	}
+	alice.must(401, "GET", "/api/v1/auth/me", nil) // reset ends the user's sessions
+	e.client().must(401, "POST", "/api/v1/auth/login", map[string]string{"username": "alice", "password": "abcdef"})
+	e.client().must(200, "POST", "/api/v1/auth/login", map[string]string{"username": "alice", "password": temp})
+	owner.must(404, "POST", "/api/v1/admin/users/"+bson.NewObjectID().Hex()+"/reset-password", nil)
+	if _, b := owner.raw("GET", "/api/v1/admin/audit", nil, nil); !bytes.Contains(b, []byte(`"password.reset"`)) || bytes.Contains(b, []byte(temp)) {
+		t.Fatal("reset must be audited without recording the password")
+	}
+}

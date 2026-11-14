@@ -159,3 +159,11 @@ Master key'in HMAC parmak izi DB'de saklanır. Sunucu farklı bir anahtarla baş
   - Her iki script de idempotenttir. Mevcut Pi kurulumunda geçiş yapıldı; kimliksiz yazma artık reddediliyor.
 - **Dev/CI:** `make up` rastgele parolayı `.env` dosyasına (gitignore'da) yazar. Test ve E2E yığınları sabit, tek kullanımlık bir parola kullanır. `test-remote-db` testleri ise ayrı, kimliksiz ve geçici bir Mongo kullanır.
 - **Restore:** yeni kurulumun parolasıyla çalışır, çünkü paket DB kullanıcılarını değil veriyi taşır.
+
+## D-014 — Parola uzunluğu ve sıfırlama (2026-11-14)
+
+- Minimum parola uzunluğu 6 karakterdir (kullanıcı isteği); üst sınır 1024'tür. Argon2id ve rate limit değişmedi.
+- **Kendi parolasını değiştirme:** mevcut parola gerekir. Diğer tüm oturumlar kapanır, isteği yapan tarayıcıya yeni bir oturum verilir.
+- **Owner sıfırlaması:** 12 karakterlik, birbirine benzemeyen karakterlerden oluşan geçici bir parola üretilir ve yalnız bir kez gösterilir. Kullanıcının tüm oturumları kapanır. Audit kaydına parola yazılmaz.
+- **Owner'ın kendi parolasını unutması:** `pinakes reset-password <kullanıcı>` komutu container içinde çalışır (`docker exec`). Sunucuya komut çalıştırabilen biri zaten veriyi kontrol ettiği için bu, bilinçli olarak yetkili bir kurtarma yoludur. E-posta ile sıfırlama yoktur, çünkü domain ve e-posta gerektirmeme ilkesi (D-008) geçerlidir.
+- Belge: `docs/PASSWORD_RESET.md`.

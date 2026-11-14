@@ -8,7 +8,7 @@ Pinakes needs **no domain, reverse proxy or internet exposure**. Run it on a hom
 
 ## Features so far
 
-- Multi-user accounts: a one-time setup token creates the first owner, registration is closed by default, and every user has a personal quota.
+- Multi-user accounts: a one-time setup token creates the first owner, registration is closed by default, and every user has a personal quota. Users can change their password, the owner can reset others, and a `reset-password` command covers a forgotten owner password ([docs/PASSWORD_RESET.md](docs/PASSWORD_RESET.md)).
 - Encrypted, resumable chunked uploads with end-to-end SHA-256 verification, plus verified downloads.
 - Google Drive connection over OAuth with the narrow `drive.file` scope. Pinakes can only see files it created.
 - A storage pool of any number of Drive accounts: chunks go to the account with the lowest projected fill ratio, physical space is reserved atomically, and full, throttled or signed-out accounts are routed around.
@@ -80,7 +80,7 @@ Each installation uses its own Google Cloud project and OAuth client; Pinakes sh
 
 ## Documentation
 
-[ARCHITECTURE.md](ARCHITECTURE.md) · [DECISIONS.md](DECISIONS.md) · [TASKS.md](TASKS.md) · [Google OAuth setup](docs/GOOGLE_OAUTH_SETUP.md) · [Backup and recovery](docs/RECOVERY.md) · API: [backend/api/openapi.yaml](backend/api/openapi.yaml)
+[ARCHITECTURE.md](ARCHITECTURE.md) · [DECISIONS.md](DECISIONS.md) · [TASKS.md](TASKS.md) · [Google OAuth setup](docs/GOOGLE_OAUTH_SETUP.md) · [Backup and recovery](docs/RECOVERY.md) · [Passwords and resets](docs/PASSWORD_RESET.md) · API: [backend/api/openapi.yaml](backend/api/openapi.yaml)
 
 ## Acknowledgements
 

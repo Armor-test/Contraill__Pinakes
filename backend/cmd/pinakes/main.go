@@ -33,6 +33,13 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == "recovery-decrypt" {
 		os.Exit(recoveryDecrypt())
 	}
+	if len(os.Args) > 1 && os.Args[1] == "reset-password" {
+		if err := resetPassword(os.Args[2:]); err != nil {
+			fmt.Fprintln(os.Stderr, "reset-password failed:", err)
+			os.Exit(1)
+		}
+		return
+	}
 	if len(os.Args) > 1 && os.Args[1] == "restore" {
 		if err := restore(); err != nil {
 			fmt.Fprintln(os.Stderr, "restore failed:", err)
@@ -61,6 +68,60 @@ func healthcheck(addr string) int {
 		return 1
 	}
 	return 0
+}
+
+// resetPassword sets a new password for a user (the owner included) from the
+// server side, e.g. `docker exec pinakes /pinakes reset-password owner`. The
+// password comes from PINAKES_NEW_PASSWORD or is generated and printed once.
+// All of the user's sessions end.
+func resetPassword(args []string) error {
+	if len(args) != 1 {
+		return errors.New("usage: pinakes reset-password <username>")
+	}
+	pass := os.Getenv("PINAKES_NEW_PASSWORD")
+	generated := pass == ""
+	if generated {
+		pass = auth.TemporaryPassword()
+	}
+	if !auth.ValidPassword(pass) {
+		return fmt.Errorf("the password must be at least %d characters", auth.MinPasswordLength)
+	}
+	cfg, err := config.FromEnv()
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	mongoURI, err := cfg.MongoConnURI()
+	if err != nil {
+		return err
+	}
+	st, err := store.Connect(ctx, mongoURI, cfg.MongoDB)
+	if err != nil {
+		return err
+	}
+	defer st.Close(context.Background())
+	u, err := st.UserByUsername(ctx, strings.ToLower(strings.TrimSpace(args[0])))
+	if err != nil {
+		return fmt.Errorf("user %q: %w", args[0], err)
+	}
+	hash, err := auth.HashPassword(pass)
+	if err != nil {
+		return err
+	}
+	if err := st.SetPassword(ctx, u.ID, hash); err != nil {
+		return err
+	}
+	st.Audit(ctx, store.AuditEvent{Actor: "cli", Action: "password.reset", Target: u.Username})
+	if generated {
+		fmt.Printf("New password for %s: %s\n", u.Username, pass)
+	} else {
+		fmt.Printf("Password for %s updated.\n", u.Username)
+	}
+	if u.Disabled {
+		fmt.Fprintln(os.Stderr, "note: this account is disabled; the owner can enable it under Users")
+	}
+	return nil
 }
 
 // restore loads an encrypted recovery bundle (stdin) into the configured, empty

@@ -82,3 +82,24 @@ func TokenID(token string) string {
 func ConstantTimeEqual(a, b string) bool {
 	return subtle.ConstantTimeCompare([]byte(a), []byte(b)) == 1
 }
+
+// MinPasswordLength is the shortest accepted account password.
+const MinPasswordLength = 6
+
+func ValidPassword(p string) bool {
+	return len([]rune(p)) >= MinPasswordLength && len(p) <= 1024
+}
+
+// TemporaryPassword returns a 12-character password without look-alike
+// characters, for resets handed to a person.
+func TemporaryPassword() string {
+	const alphabet = "abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+	b := make([]byte, 12)
+	if _, err := rand.Read(b); err != nil {
+		panic(err)
+	}
+	for i := range b {
+		b[i] = alphabet[int(b[i])%len(alphabet)] // shortcut: slight modulo bias, irrelevant for a one-time password
+	}
+	return string(b)
+}

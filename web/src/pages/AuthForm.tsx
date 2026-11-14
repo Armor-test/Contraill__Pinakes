@@ -46,12 +46,13 @@ export function AuthForm({ mode, onDone, onSwitch }: { mode: Mode; onDone: (u: U
           name="password"
           type="password"
           required
-          minLength={mode === 'login' ? undefined : 10}
+          minLength={mode === 'login' ? undefined : 6}
           autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
         />
       </label>
       {error && <p role="alert">{error}</p>}
       <button className="btn primary" disabled={busy}>{title}</button>
+      {mode === 'login' && <p className="muted" style={{ margin: 0, fontSize: 12.5 }}>{t('auth.forgot')}</p>}
       {onSwitch && (
         <button type="button" className="link" onClick={onSwitch}>
           {mode === 'login' ? t('auth.toRegister') : t('auth.toLogin')}

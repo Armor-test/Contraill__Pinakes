@@ -28,7 +28,7 @@ type credentials struct {
 // valid normalizes the username and enforces basic password rules.
 func (c *credentials) valid() bool {
 	c.Username = strings.ToLower(strings.TrimSpace(c.Username))
-	return usernameRe.MatchString(c.Username) && len(c.Password) >= 10 && len(c.Password) <= 1024
+	return usernameRe.MatchString(c.Username) && auth.ValidPassword(c.Password)
 }
 
 func (s *Server) instance(w http.ResponseWriter, r *http.Request) {
@@ -206,4 +206,41 @@ func (s *Server) ownerOnly(h userHandler) http.HandlerFunc {
 		}
 		h(w, r, u)
 	})
+}
+
+// changePassword lets a signed-in user replace their own password. Every
+// other session of the user ends; this browser gets a fresh session.
+func (s *Server) changePassword(w http.ResponseWriter, r *http.Request, u *store.User) {
+	var body struct {
+		CurrentPassword string `json:"currentPassword"`
+		NewPassword     string `json:"newPassword"`
+	}
+	if !readJSON(w, r, &body) {
+		return
+	}
+	if !s.limiter.Allow("password-user:" + u.ID.Hex()) {
+		writeError(w, http.StatusTooManyRequests, "rate_limited")
+		return
+	}
+	if ok, err := auth.VerifyPassword(body.CurrentPassword, u.PasswordHash); err != nil || !ok {
+		writeError(w, http.StatusUnauthorized, "invalid_credentials")
+		return
+	}
+	if !auth.ValidPassword(body.NewPassword) {
+		writeError(w, http.StatusBadRequest, "weak_password")
+		return
+	}
+	hash, err := auth.HashPassword(body.NewPassword)
+	if err == nil {
+		err = s.Store.SetPassword(r.Context(), u.ID, hash)
+	}
+	if err == nil {
+		err = s.startSession(w, r, u)
+	}
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	s.audit(r, u.Username, "password.change", u.Username, "")
+	w.WriteHeader(http.StatusNoContent)
 }

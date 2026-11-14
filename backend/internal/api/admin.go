@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"strconv"
 
+	"github.com/Contraill/Pinakes/backend/internal/auth"
 	"github.com/Contraill/Pinakes/backend/internal/store"
 	"go.mongodb.org/mongo-driver/v2/bson"
 )
@@ -88,4 +89,30 @@ func (s *Server) listAudit(w http.ResponseWriter, r *http.Request, _ *store.User
 		return
 	}
 	writeJSON(w, http.StatusOK, events)
+}
+
+// resetUserPassword gives a user a one-time temporary password (shown to the
+// owner once) and ends that user's sessions.
+func (s *Server) resetUserPassword(w http.ResponseWriter, r *http.Request, owner *store.User) {
+	id, err := bson.ObjectIDFromHex(r.PathValue("userId"))
+	if err != nil {
+		writeError(w, http.StatusNotFound, "not_found")
+		return
+	}
+	target, err := s.Store.UserByID(r.Context(), id)
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	temp := auth.TemporaryPassword()
+	hash, err := auth.HashPassword(temp)
+	if err == nil {
+		err = s.Store.SetPassword(r.Context(), id, hash)
+	}
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	s.audit(r, owner.Username, "password.reset", target.Username, "")
+	writeJSON(w, http.StatusOK, map[string]string{"temporaryPassword": temp})
 }

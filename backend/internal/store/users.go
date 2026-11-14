@@ -150,3 +150,15 @@ func (s *Store) CommitQuota(ctx context.Context, userID bson.ObjectID, n int64) 
 	_, err := s.users().UpdateOne(ctx, bson.M{"_id": userID}, bson.M{"$inc": bson.M{"reservedBytes": -n, "usedBytes": n}})
 	return err
 }
+
+// SetPassword replaces a user's password hash and ends all their sessions.
+func (s *Store) SetPassword(ctx context.Context, id bson.ObjectID, hash string) error {
+	res, err := s.users().UpdateOne(ctx, bson.M{"_id": id}, bson.M{"$set": bson.M{"passwordHash": hash}})
+	if err != nil {
+		return err
+	}
+	if res.MatchedCount == 0 {
+		return ErrNotFound
+	}
+	return s.DeleteUserSessions(ctx, id)
+}

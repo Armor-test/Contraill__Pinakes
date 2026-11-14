@@ -107,6 +107,26 @@ paths:
         "200": { $ref: "#/components/responses/Me" }
         "401": { $ref: "#/components/responses/Error" }
 
+  /api/v1/auth/password:
+    post:
+      operationId: changePassword
+      summary: Change your own password; ends your other sessions
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [currentPassword, newPassword]
+              properties:
+                currentPassword: { type: string, format: password }
+                newPassword: { type: string, format: password, minLength: 6 }
+      responses:
+        "204": { description: Changed; this browser gets a fresh session }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+
   /api/v1/admin/settings:
     get:
       operationId: getSettings
@@ -168,6 +188,25 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/User" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /api/v1/admin/users/{userId}/reset-password:
+    post:
+      operationId: resetUserPassword
+      summary: Give a user a one-time temporary password and end their sessions (Owner)
+      parameters:
+        - { name: userId, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: The temporary password, shown once
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [temporaryPassword]
+                properties:
+                  temporaryPassword: { type: string }
         "403": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
 

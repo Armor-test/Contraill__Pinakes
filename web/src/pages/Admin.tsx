@@ -9,6 +9,7 @@ export function Users({ me }: { me: User }) {
   const { t } = useI18n()
   const [users, setUsers] = useState<User[]>([])
   const [error, setError] = useState('')
+  const [temp, setTemp] = useState<{ name: string; password: string } | null>(null)
 
   useEffect(() => {
     api<User[]>('GET', '/admin/users').then(setUsers, (e) => setError(errorText(e, t)))
@@ -24,6 +25,17 @@ export function Users({ me }: { me: User }) {
     }
   }
 
+  async function reset(u: User) {
+    if (!confirm(t('users.resetConfirm', { name: u.username }))) return
+    try {
+      const r = await api<{ temporaryPassword: string }>('POST', `/admin/users/${u.id}/reset-password`)
+      setTemp({ name: u.username, password: r.temporaryPassword })
+      setError('')
+    } catch (e) {
+      setError(errorText(e, t))
+    }
+  }
+
   return (
     <>
       <div className="page-head">
@@ -33,6 +45,11 @@ export function Users({ me }: { me: User }) {
         </div>
       </div>
       {error && <p role="alert">{error}</p>}
+      {temp && (
+        <p className="notice ok" role="status">
+          {t('users.resetDone', { name: temp.name })} <strong className="mono">{temp.password}</strong>
+        </p>
+      )}
       <div className="table-wrap">
         <table>
           <thead>
@@ -41,6 +58,7 @@ export function Users({ me }: { me: User }) {
               <th>{t('users.status')}</th>
               <th style={{ minWidth: 180 }}>{t('users.usage')}</th>
               <th className="num">{t('users.quota')}</th>
+              <th />
             </tr>
           </thead>
           <tbody>
@@ -87,6 +105,13 @@ export function Users({ me }: { me: User }) {
                       }}
                     />
                   </td>
+                  <td>
+                    {u.id !== me.id && (
+                      <button className="btn ghost" onClick={() => reset(u)} aria-label={t('users.reset', { name: u.username })}>
+                        {t('users.resetShort')}
+                      </button>
+                    )}
+                  </td>
                 </tr>
               )
             })}
@@ -118,6 +143,7 @@ export function Settings({ me, onInstanceChange, shareBase }: { me: User; onInst
           </select>
         </label>
       </section>
+      <ChangePassword />
       {me.role === 'OWNER' && <InstanceSettings onInstanceChange={onInstanceChange} shareBase={shareBase} />}
       {me.role === 'OWNER' && <RecoveryExport />}
       {me.role === 'OWNER' && <AuditLog />}
@@ -207,6 +233,41 @@ function AuditLog() {
           </table>
         </div>
       )}
+    </section>
+  )
+}
+
+function ChangePassword() {
+  const { t } = useI18n()
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null)
+
+  async function submit(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault()
+    const form = e.currentTarget
+    const f = new FormData(form)
+    if (f.get('newPassword') !== f.get('newPassword2')) {
+      setMsg({ ok: false, text: t('settings.passwordMismatch') })
+      return
+    }
+    try {
+      await api('POST', '/auth/password', { currentPassword: f.get('currentPassword'), newPassword: f.get('newPassword') })
+      form.reset()
+      setMsg({ ok: true, text: t('settings.passwordChanged') })
+    } catch (err) {
+      setMsg({ ok: false, text: errorText(err, t) })
+    }
+  }
+
+  return (
+    <section className="card">
+      <div className="card-head"><h2>{t('settings.password')}</h2></div>
+      <form className="share-form" onSubmit={submit} style={{ maxWidth: 760 }}>
+        <label className="field">{t('settings.currentPassword')}<input name="currentPassword" type="password" required autoComplete="current-password" /></label>
+        <label className="field">{t('settings.newPassword')}<input name="newPassword" type="password" required minLength={6} autoComplete="new-password" /></label>
+        <label className="field">{t('settings.newPassword2')}<input name="newPassword2" type="password" required minLength={6} autoComplete="new-password" /></label>
+        <button className="btn">{t('settings.passwordSave')}</button>
+      </form>
+      {msg && <p className={msg.ok ? 'notice ok' : ''} role={msg.ok ? 'status' : 'alert'} style={{ marginTop: 10 }}>{msg.text}</p>}
     </section>
   )
 }

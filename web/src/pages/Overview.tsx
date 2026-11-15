@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { api, formatBytes, type DriveAccount, type User } from '../api'
+import { api, formatBytes, unlimited, type DriveAccount, type User } from '../api'
 import { useI18n } from '../i18n'
 import { Bar, Cells, Stat, toneFor } from '../ui'
 import { DriveSummary } from './Pool'
@@ -13,7 +13,9 @@ export function Overview({ me }: { me: User }) {
     if (isOwner) api<DriveAccount[]>('GET', '/admin/drives').then(setDrives, () => setDrives([]))
   }, [isOwner])
 
+  const noLimit = unlimited(me.quotaBytes)
   const pct = me.quotaBytes > 0 ? (me.usedBytes / me.quotaBytes) * 100 : 0
+  const quotaText = noLimit ? t('unlimited') : formatBytes(me.quotaBytes)
   const limited = (drives ?? []).filter((d) => d.quotaLimit > 0)
   const poolFree = limited.reduce((n, d) => n + Math.max(0, d.quotaLimit - d.quotaUsage), 0)
   const active = (drives ?? []).filter((d) => d.status === 'ACTIVE').length
@@ -27,7 +29,7 @@ export function Overview({ me }: { me: User }) {
         </div>
       </div>
       <div className="stats">
-        <Stat label={t('stat.used')} value={formatBytes(me.usedBytes)} sub={t('stat.of', { total: formatBytes(me.quotaBytes) })} tone={toneFor(pct) ?? 'ok'} />
+        <Stat label={t('stat.used')} value={formatBytes(me.usedBytes)} sub={t('stat.of', { total: quotaText })} tone={toneFor(pct) ?? 'ok'} />
         <Stat label={t('stat.inFlight')} value={formatBytes(me.reservedBytes)} sub={t('stat.uploads')} tone={me.reservedBytes > 0 ? 'info' : undefined} />
         {isOwner && drives && (
           <>
@@ -45,18 +47,19 @@ export function Overview({ me }: { me: User }) {
         <section className="card">
           <div className="card-head">
             <h2>{t('overview.quota')}</h2>
-            <span className="sub mono">{formatBytes(me.usedBytes)} / {formatBytes(me.quotaBytes)}</span>
+            <span className="sub mono">{formatBytes(me.usedBytes)} / {quotaText}</span>
           </div>
-          <Cells
-            total={96}
-            pinakes={me.quotaBytes ? me.usedBytes / me.quotaBytes : 0}
-            reserved={me.quotaBytes ? me.reservedBytes / me.quotaBytes : 0}
-            foreign={0}
-          />
-          <div style={{ marginTop: 14 }}>
-            <Bar value={pct} tone={toneFor(pct) ?? 'ok'} />
-          </div>
-          <p className="muted" style={{ margin: '10px 0 0', fontSize: 12.5 }}>{t('files.quotaNote')}</p>
+          {noLimit ? (
+            <p className="muted" style={{ margin: 0 }}>{t('overview.unlimitedNote')}</p>
+          ) : (
+            <>
+              <Cells total={96} pinakes={me.usedBytes / me.quotaBytes} reserved={me.reservedBytes / me.quotaBytes} foreign={0} />
+              <div style={{ marginTop: 14 }}>
+                <Bar value={pct} tone={toneFor(pct) ?? 'ok'} />
+              </div>
+              <p className="muted" style={{ margin: '10px 0 0', fontSize: 12.5 }}>{t('files.quotaNote')}</p>
+            </>
+          )}
         </section>
         {isOwner && (
           <section className="card">

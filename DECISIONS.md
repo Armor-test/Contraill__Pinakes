@@ -167,3 +167,17 @@ Master key'in HMAC parmak izi DB'de saklanır. Sunucu farklı bir anahtarla baş
 - **Owner sıfırlaması:** 12 karakterlik, birbirine benzemeyen karakterlerden oluşan geçici bir parola üretilir ve yalnız bir kez gösterilir. Kullanıcının tüm oturumları kapanır. Audit kaydına parola yazılmaz.
 - **Owner'ın kendi parolasını unutması:** `pinakes reset-password <kullanıcı>` komutu container içinde çalışır (`docker exec`). Sunucuya komut çalıştırabilen biri zaten veriyi kontrol ettiği için bu, bilinçli olarak yetkili bir kurtarma yoludur. E-posta ile sıfırlama yoktur, çünkü domain ve e-posta gerektirmeme ilkesi (D-008) geçerlidir.
 - Belge: `docs/PASSWORD_RESET.md`.
+
+## D-015 — İlk kayıt Owner olur, setup token kaldırıldı (2026-11-15)
+
+D-006'daki setup token tamamen kaldırıldı: kod, yapılandırma, arayüz, belgeler ve testlerden. Yerine başka bir token da konmadı (kullanıcı kararı). Pinakes özel bir sunucudur; dağıtıma kimin ilk eriştiğini operatör kontrol eder.
+
+- **Bootstrap:** yalnız `users` koleksiyonu tamamen boşken kayıt Owner oluşturur. Kullanıcıları olan ama Owner'ı olmayan bir DB (ör. elle düzenlenmiş ya da kısmi restore) kayıtla sahiplenilemez; Owner CLI ile geri alınır.
+- **Atomiklik:** sayım ile insert arasındaki yarışı `single_owner` unique partial index çözer. Kaybeden istek sıradan kayıt gibi değerlendirilir ve kayıt varsayılan olarak kapalı olduğu için 403 alır. Tek insert crash-safe'tir. Açılışta Owner hiçbir zaman yeniden yaratılmaz.
+- **Kurulum türleri:**
+  - Taze: hiç hesap yok.
+  - Mevcut ve restore edilmiş: hesap var.
+  - Erişilemeyen DB: sayım hatası `503 db_unavailable` döner; arayüz kayıt formu yerine "tekrar dene" gösterir.
+- **Kayıt alanları:** kullanıcı adı, e-posta ve parola. E-posta kısmi unique index'lidir (e-postası olmayan eski kullanıcılar çakışmaz). Girişte kullanıcı adı veya e-posta kabul edilir.
+- **Owner kotası:** sınırsızdır (`quotaBytes = -1`; §13). Fiziksel kapasite ve diğer kullanıcıların rezervasyonları yine geçerlidir. Mevcut Owner'lar ilk açılışta idempotent bir migration ile sınırsıza geçer.
+- **Migration mekanizması:** `store/migrate.go`, ileriye dönük ve idempotent adımları settings belgesindeki `migrations` listesiyle tek sefer çalıştırır.

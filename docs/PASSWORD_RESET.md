@@ -38,6 +38,6 @@ The command works for any account and signs the user out everywhere. If the acco
 
 Anyone who can run commands in the container (that is, an administrator of the server) can reset passwords this way. That is intended: such a person already controls the data.
 
-## Lost setup before the first owner existed?
+## No owner yet?
 
-If no owner exists yet, there is nothing to reset. Create the owner with the setup token from the app logs (see the README).
+On a fresh server there is nothing to reset: open Pinakes and register. The first account becomes the owner ([INITIAL_SETUP.md](INITIAL_SETUP.md)).

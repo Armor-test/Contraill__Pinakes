@@ -18,7 +18,6 @@ type Config struct {
 	MongoPassword string
 	WebDir        string // built SPA directory; empty disables static serving
 
-	SetupToken     string // first-owner token; random and logged when empty
 	CookieSecure   bool   // false only for plain-HTTP LAN access without TLS
 	ClientIPHeader string // e.g. CF-Connecting-IP; honoured only from TrustedProxies
 	TrustedProxies []netip.Prefix
@@ -50,7 +49,6 @@ func FromEnv() (Config, error) {
 		MongoUsername:    os.Getenv("PINAKES_MONGO_USERNAME"),
 		MongoPassword:    os.Getenv("PINAKES_MONGO_PASSWORD"),
 		WebDir:           os.Getenv("PINAKES_WEB_DIR"),
-		SetupToken:       os.Getenv("PINAKES_SETUP_TOKEN"),
 		CookieSecure:     env("PINAKES_COOKIE_SECURE", "true") != "false",
 		ClientIPHeader:   os.Getenv("PINAKES_CLIENT_IP_HEADER"),
 		DefaultQuota:     envInt("PINAKES_DEFAULT_QUOTA_BYTES", 5<<30),

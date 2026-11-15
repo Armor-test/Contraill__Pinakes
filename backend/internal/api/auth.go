@@ -3,6 +3,7 @@ package api
 import (
 	"cmp"
 	"errors"
+	"log/slog"
 	"net/http"
 	"regexp"
 	"strings"
@@ -20,50 +21,51 @@ const (
 var usernameRe = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{2,31}$`)
 
 type credentials struct {
-	SetupToken string `json:"setupToken,omitempty"`
-	Username   string `json:"username"`
-	Password   string `json:"password"`
+	Username string `json:"username"`
+	Email    string `json:"email,omitempty"`
+	Password string `json:"password"`
 }
 
-// valid normalizes the username and enforces basic password rules.
-func (c *credentials) valid() bool {
+// validForRegistration normalizes the fields and checks them.
+func (c *credentials) validForRegistration() bool {
 	c.Username = strings.ToLower(strings.TrimSpace(c.Username))
-	return usernameRe.MatchString(c.Username) && auth.ValidPassword(c.Password)
+	c.Email = strings.ToLower(strings.TrimSpace(c.Email))
+	at := strings.IndexByte(c.Email, '@')
+	validEmail := len(c.Email) <= 254 && at > 0 && at < len(c.Email)-1 && !strings.ContainsAny(c.Email, " \t\r\n")
+	return usernameRe.MatchString(c.Username) && validEmail && auth.ValidPassword(c.Password)
 }
 
+// instance tells the login screen what to show. firstRun is true only when
+// the database answers and holds no accounts; a database error is a 503,
+// never an empty installation.
 func (s *Server) instance(w http.ResponseWriter, r *http.Request) {
-	hasOwner, err := s.Store.HasOwner(r.Context())
+	n, err := s.Store.UserCount(r.Context())
 	if err != nil {
-		fail(w, r, err)
+		dbUnavailable(w, r, err)
 		return
 	}
 	st, err := s.Store.GetSettings(r.Context())
 	if err != nil {
-		fail(w, r, err)
+		dbUnavailable(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"setupRequired": !hasOwner, "registrationOpen": st.RegistrationOpen,
+		"firstRun": n == 0, "registrationOpen": st.RegistrationOpen,
 		"publicSharing": st.PublicSharing, "shareBaseUrl": cmp.Or(s.Config.ShareBaseURL, s.Config.AppURL),
 	})
 }
 
-func (s *Server) setup(w http.ResponseWriter, r *http.Request) {
-	var c credentials
-	if !readJSON(w, r, &c) {
-		return
-	}
-	if !s.limiter.Allow("setup-ip:" + s.clientIP(r)) {
-		writeError(w, http.StatusTooManyRequests, "rate_limited")
-		return
-	}
-	if s.SetupToken == "" || !auth.ConstantTimeEqual(c.SetupToken, s.SetupToken) {
-		writeError(w, http.StatusForbidden, "invalid_setup_token")
-		return
-	}
-	s.createAccount(w, r, c, store.RoleOwner)
+func dbUnavailable(w http.ResponseWriter, r *http.Request, err error) {
+	slog.WarnContext(r.Context(), "database unavailable", "error", err)
+	writeError(w, http.StatusServiceUnavailable, "db_unavailable")
 }
 
+// register creates an account. On a fresh installation (no accounts at all)
+// the first registration becomes the Owner, with no token or other gate:
+// whoever controls the deployment controls who reaches it first. The single
+// Owner is enforced by a unique index, so concurrent first registrations
+// yield exactly one Owner; the others are treated as ordinary registrations,
+// which are closed by default.
 func (s *Server) register(w http.ResponseWriter, r *http.Request) {
 	var c credentials
 	if !readJSON(w, r, &c) {
@@ -73,20 +75,7 @@ func (s *Server) register(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusTooManyRequests, "rate_limited")
 		return
 	}
-	st, err := s.Store.GetSettings(r.Context())
-	if err != nil {
-		fail(w, r, err)
-		return
-	}
-	if !st.RegistrationOpen {
-		writeError(w, http.StatusForbidden, "registration_closed")
-		return
-	}
-	s.createAccount(w, r, c, store.RoleUser)
-}
-
-func (s *Server) createAccount(w http.ResponseWriter, r *http.Request, c credentials, role store.Role) {
-	if !c.valid() {
+	if !c.validForRegistration() {
 		writeError(w, http.StatusBadRequest, "invalid_credentials_format")
 		return
 	}
@@ -95,11 +84,43 @@ func (s *Server) createAccount(w http.ResponseWriter, r *http.Request, c credent
 		fail(w, r, err)
 		return
 	}
-	u, err := s.Store.CreateUser(r.Context(), c.Username, hash, role, s.Config.DefaultQuota)
+	n, err := s.Store.UserCount(r.Context())
+	if err != nil {
+		dbUnavailable(w, r, err)
+		return
+	}
+	if n == 0 {
+		u, err := s.Store.CreateUser(r.Context(), c.Username, c.Email, hash, store.RoleOwner, store.UnlimitedQuota)
+		if err == nil {
+			slog.InfoContext(r.Context(), "owner account created", "username", u.Username)
+			s.audit(r, u.Username, "owner.register", u.Username, "")
+			s.finishRegistration(w, r, u)
+			return
+		}
+		if !errors.Is(err, store.ErrOwnerExists) {
+			fail(w, r, err)
+			return
+		}
+		// Lost the race for the first account: continue as a normal registration.
+	}
+	st, err := s.Store.GetSettings(r.Context())
+	if err != nil {
+		dbUnavailable(w, r, err)
+		return
+	}
+	if !st.RegistrationOpen {
+		writeError(w, http.StatusForbidden, "registration_closed")
+		return
+	}
+	u, err := s.Store.CreateUser(r.Context(), c.Username, c.Email, hash, store.RoleUser, s.Config.DefaultQuota)
 	if err != nil {
 		fail(w, r, err)
 		return
 	}
+	s.finishRegistration(w, r, u)
+}
+
+func (s *Server) finishRegistration(w http.ResponseWriter, r *http.Request, u *store.User) {
 	if err := s.startSession(w, r, u); err != nil {
 		fail(w, r, err)
 		return
@@ -117,7 +138,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusTooManyRequests, "rate_limited")
 		return
 	}
-	u, err := s.Store.UserByUsername(r.Context(), c.Username)
+	u, err := s.Store.UserByLogin(r.Context(), c.Username) // username or email
 	if errors.Is(err, store.ErrNotFound) {
 		auth.BurnPasswordCheck(c.Password)
 		writeError(w, http.StatusUnauthorized, "invalid_credentials")

@@ -1,64 +1,78 @@
-# Görevler
+# Production readiness tracker
 
-Durum: `[x]` bitti · `[~]` kısmen · `[ ]` yapılmadı. Ayrıntılı kapsam yol haritasındadır.
+Status: `[x]` implemented and verified · `[~]` partial · `[ ]` missing. Section numbers refer to the production-readiness brief (2026-11-15). Earlier milestone history lives in git and DECISIONS.md.
 
-## M0 — Foundation & Architecture
+## Audit baseline (2026-11-15)
 
-- [x] SFree incelemesi ve fork/temiz çekirdek kararı → DECISIONS D-001
-- [x] Lisans/attribution: SFree'den kod alınmadı; ileride alınırsa `THIRD_PARTY_NOTICES.md` eklenecek
-- [x] Gereksiz S3/Telegram/MinIO/bucket bileşenleri → hiç taşınmadı
-- [x] Go backend + React frontend + MongoDB Docker Compose yapısı
-- [x] MongoDB single-node replica set otomatik başlatma (Compose healthcheck)
-- [x] Unit (`make test-unit`), integration (`make test`), E2E (`make e2e`) altyapısı + GitHub Actions
-- [x] Hata enjekte edilebilen FakeDrive
-- [x] OpenAPI sözleşmesi + route/spec contract testi + Redocly lint
-- [x] ARCHITECTURE.md, DECISIONS.md, TASKS.md
+- Local: `go vet` clean, `go test -race ./...` pass (Mongo-backed tests skip without a test DB), web lint and build pass.
+- CI (GitHub Actions, Docker): Go unit + MongoDB integration + Playwright E2E pass.
+- Phase A runs no tests on the production Raspberry Pi. Docker-dependent suites run in CI.
 
-## M1 — Identity & Multi-User
+### Already implemented (verified by tests)
+Argon2id, session cookies, CSRF, login rate limit, per-user ownership, atomic quota reservation, chunk format v1 (64 MiB chunks, 1 MiB AES-256-GCM segments, per-file DEK, HKDF key hierarchy), Google Drive provider (drive.file), resumable uploads with SHA-256, verified downloads, HTTP Range with segment-aware reads, tombstones and GC, projected-fill placement with physical reservations, share links with download sessions, basic credential vault, audit log, encrypted recovery bundle and restore, MongoDB auth with least-privilege app user, password change/reset, CasaOS single-app packaging, en/tr UI.
 
-- [x] Setup token ile atomik ilk Owner (unique partial index) → D-006
-- [x] Kayıt varsayılan kapalı; Owner açıp kapatabilir
-- [x] USER rolü, login/logout, Argon2id, HttpOnly session cookie
-- [x] CSRF (`http.CrossOriginProtection` + SameSite), login/setup/register rate limit
-- [x] Klasör sahipliği ve yetkilendirme (dosyalar M2'de aynı modeli kullanacak)
-- [x] Owner: kullanıcı listeleme, devre dışı bırakma (oturumları düşürür), kota değiştirme
-- [x] Atomik kişisel kota (`used + reserved + incoming`) store fonksiyonları; UI'da "mantıksal limit" açıklaması
-- [x] Testler: eşzamanlı setup, kapalı kayıt, ID tahminiyle erişim, kendi kotasını değiştirme, paralel rezervasyon, devre dışı oturum
+### Defects found by the audit
+1. **Reservation leak on crash:** `drives.reservedBytes` is released in-process only, so a crash during a chunk upload leaves space reserved forever.
+2. **Orphan without trace:** if the process dies after the Drive upload but before the DB commit, the object is unreferenced and unrecorded.
+3. **Auth misclassification:** every `oauth2.RetrieveError` (including 5xx and network errors at the token endpoint) marks the account AUTH_REQUIRED; only `invalid_grant` should.
+4. **Same-name upload:** a name conflict is detected only at completion, after all chunks were uploaded.
+5. **Restore and export:** restore is not retryable after a mid-way failure; export reads collections at different points in time.
+6. **Account identity:** reconnect matches accounts by email only (no stable Google ID, no `login_hint`, no wrong-account rejection).
 
-## M2 — Encrypted Storage Engine
+## Phase A — development
 
-- [x] Google OAuth (`drive.file`), şifreli refresh token, otomatik yenileme → D-007
-- [x] Google Cloud projesi: Drive API, onay ekranı (External, Testing), Web OAuth istemcisi
-- [x] 64 MiB chunk / 1 MiB AES-256-GCM segment formatı, dosya başına DEK + master key (HKDF)
-- [x] Sunucuda streaming şifreleme (bellek ≈ bir segment + 16 MiB upload tamponu), Google resumable upload, istemci retry
-- [x] Chunk boyutu, SHA-256 ve AEAD doğrulaması; versioned manifest; doğrulamalı tam indirme
-- [x] Yarım upload durumu Mongo'da; idempotent GC; tombstone
-- [x] Kurtarma export'u (master key + metadata, owner parolası ile)
-- [x] Testler: 0 B / 1 B / 1 MiB / 64 MiB / 65 MiB, bozulma, bağlantı kopması, tekrar gönderim, restart, eksik chunk, yanlış anahtar
-- [x] Gerçek hesapla deneme (2026-11-06): 0 B, 12 B, 70 MiB yüklendi, SHA-256 eşleşti; silme + GC + revoke doğrulandı, iz kalmadı
-- [ ] OAuth uygulamasını yayınlamak (Testing modunda refresh token 7 gün): HTTPS alan adı + gizlilik sayfası gerekiyor → M3 custom domain ile
-- [ ] İndirme hızı ~0,85 MB/s (Pi üzerinden): chunk'ları paralel/önden çekmek → M3 Range işiyle birlikte
-- [ ] Drive'a yüklenip DB'ye yazılamamış yetim nesneler için klasör taraması → M4 orphan cleanup
+### §3 Initial registration (setup_token removed)
+- [x] First user registers (username, email, password) and becomes Owner; atomic, race-safe → D-015
+- [x] Registration closed after the first Owner; Owner controls later accounts
+- [x] DB unavailable ≠ empty DB (fresh / existing / restored / unavailable)
+- [x] Remove setup_token code, config, UI, docs, tests; docs/INITIAL_SETUP.md
 
-## M3 — Smart Pool & Public Sharing
+### §5 Google account management and reauthorization
+- [ ] Separate auth state and storage state; status set Healthy/Refreshing/Auth Required/Temporarily Unavailable/Rate Limited/Storage Full/Draining/Disabled
+- [ ] Display name, stable Google ID, last API success, last token refresh, capacity figures
+- [ ] Reconnect with `login_hint`, identity verification, wrong-account rejection, no duplicates
+- [ ] Affected-files view; dashboard notifications
 
-- [x] Sınırsız Drive hesabı, arka planda kota önbelleği (5 dk), Google kullanımı ile Pinakes kullanımı ayrı → D-009
-- [x] Atomik fiziksel kapasite rezervasyonu + headroom; projected fill ratio yerleşimi
-- [x] Hesap başına sınırlı paralel upload, rate limit'te üstel backoff
-- [x] Durumlar: ACTIVE, FULL, THROTTLED, AUTH_REQUIRED, DISABLED; sorunlu hesap yeni yüklemeleri engellemez, okunamayan dosyalar gizlenmez
-- [x] Drive giriş bilgileri kasası (opsiyonel, şifreli, yalnız Owner, parola ile görüntüleme, audit) → D-010
-- [x] Public paylaşım: slug, parola, son kullanma, indirme limiti, iptal/listeleme, backend stream, Range ve seçici segment okuma, rate limit, güvenli header'lar, audit
-- [x] Domain opsiyonel, üç bağımsız URL, internete açılma varsayılan kapalı → D-008; `docs/GOOGLE_OAUTH_SETUP.md`
-- [x] Testler: 15/100 GB yerleşim, eşzamanlı rezervasyon, dolan hesaptan devam, throttle, Range eşitliği, iptal/süresi dolmuş link, yanlış parola, eşzamanlı indirme limiti, kasa düz metin kontrolü
-- [x] E2E (FakeDrive): UI'dan upload, indirme, Range, parolalı ve limitli paylaşım, anonim ziyaretçi
-- [ ] OAuth token yenileme ve yeniden bağlanma için otomatik test (sahte OAuth sunucusu): şu an elle doğrulandı, reconnect yolu e-postayla eşleşiyor
-- [ ] HTTPS/custom domain (`pinakes.example.com`) ve Cloudflare Access: opsiyonel, operatör kararı bekliyor
-- [ ] İndirmelerde bir sonraki chunk'ı önden çekme (Pi üzerinden ~0,85 MB/s ölçüldü)
+### §6 Credential vault
+- [x] Optional, AES-GCM sealed with a key derived from the master key (outside MongoDB), Owner-only, reveal re-authenticates
+- [ ] Fresh Owner authentication for update/delete; copy; Google sign-in shortcut; included in encrypted backups
 
-## M4 — Lifecycle, Recovery & Stable Release
+### §7 Recovery snapshot and restore
+- [ ] Snapshot-consistent export, versioned, per-collection checksums, includes vault and settings
+- [ ] Restore dry-run, idempotent and crash-safe restore, compatibility checks
+- [ ] `pinakes backup` for external/scheduled backups; clean-install DR procedure
 
-- [ ] Rebalance/drain, restart-safe job'lar, copy → verify → commit → delete
-- [ ] Metadata backup/restore, master key recovery, format sürümleme, migration/rollback
-- [x] Şifreli kurtarma paketinden gerçek restore (DB + veri dizini kaybı): otomatik test ve Pi tatbikatı; `docs/RECOVERY.md` → D-012
-- [x] MongoDB kimlik doğrulaması (keyFile + kullanıcı), secrets yönetimi, mevcut kurulum için geçiş → D-013
-- [ ] Raspberry Pi 5 arm64 imajı, secrets, Cloudflare Tunnel, tasarım sistemi, sayfalar
+### §8 Crash recovery and reservations
+- [ ] Durable chunk operation records (idempotent); reservation recomputed from live operations
+- [ ] Idempotent upload creation; deterministic restart recovery
+- [ ] DB ↔ Drive reconciliation report (no automatic deletion of ambiguous data)
+
+### §9 Drain, rebalance, orphans
+- [ ] Draining state, persistent restart-safe jobs, copy → verify → atomic switch → delete
+- [ ] Rebalance dry-run and execution; capacity checks
+- [ ] Orphan detection, dry-run, grace period, Owner-confirmed cleanup
+
+### §11 Security
+- [ ] PKCE; CSP; session list/revoke; container hardening; HTTPS via Tailscale Serve (documented)
+
+### §12 Drive reliability
+- [ ] `invalid_grant` vs transient errors; per-account and per-project rate limits; jittered backoff with retry budget; circuit breaker; timeouts; metrics
+
+### §13 Owner unlimited logical quota
+- [x] Owner unlimited (still bounded by physical capacity); migration for existing owners
+
+### §14 Browser resume and E2E
+- [ ] Resume after refresh/restart; pause/resume; same-name policy
+- [ ] Playwright suite with simulated OAuth (connect, reconnect, wrong account, expired token, vault, drain UI)
+
+### §15 Deployment
+- [ ] Log rotation, resource limits, hardening, pre-upgrade backup, rollback, host-independent CasaOS icon
+
+### §16 Performance
+- [ ] Chunk prefetch on download; metrics; index review
+
+### §17 Documentation and release
+- [ ] README, ARCHITECTURE, SECURITY, DEPLOYMENT, BACKUP_AND_RECOVERY, GOOGLE_OAUTH_SETUP, ACCOUNT_REAUTHORIZATION, INITIAL_SETUP, TROUBLESHOOTING, PRODUCTION_CHECKLIST, CHANGELOG; licence and version
+
+## Phase B — Raspberry Pi deployment (not started)
+## Phase C — Owner account and Google configuration (not started)

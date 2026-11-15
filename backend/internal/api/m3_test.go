@@ -264,9 +264,9 @@ func TestPasswordLengthChangeAndReset(t *testing.T) {
 	e := newEnv(t)
 	owner := e.owner()
 	owner.must(200, "PATCH", "/api/v1/admin/settings", map[string]bool{"registrationOpen": true})
-	e.client().must(400, "POST", "/api/v1/auth/register", map[string]string{"username": "shorty", "password": "12345"})
+	e.client().must(400, "POST", "/api/v1/auth/register", map[string]string{"username": "shorty", "email": "shorty@example.com", "password": "12345"})
 	alice := e.client()
-	aliceID := alice.must(201, "POST", "/api/v1/auth/register", map[string]string{"username": "alice", "password": "123456"})["id"].(string)
+	aliceID := alice.must(201, "POST", "/api/v1/auth/register", map[string]string{"username": "alice", "email": "alice@example.com", "password": "123456"})["id"].(string)
 
 	// Changing your own password ends your other sessions but keeps this one.
 	otherDevice := e.client()

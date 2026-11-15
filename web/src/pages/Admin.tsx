@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react'
-import { api, errorText, formatBytes, type AuditEvent, type Instance, type User } from '../api'
+import { api, errorText, formatBytes, unlimited, type AuditEvent, type Instance, type User } from '../api'
 import { languages, useI18n, type Lang } from '../i18n'
 import { Bar, Icon, toneFor } from '../ui'
 
@@ -63,7 +63,7 @@ export function Users({ me }: { me: User }) {
           </thead>
           <tbody>
             {users.map((u) => {
-              const pct = u.quotaBytes ? (u.usedBytes / u.quotaBytes) * 100 : 0
+              const pct = u.quotaBytes > 0 ? (u.usedBytes / u.quotaBytes) * 100 : 0
               return (
                 <tr key={u.id}>
                   <td>
@@ -93,17 +93,31 @@ export function Users({ me }: { me: User }) {
                     <span className="mono muted" style={{ fontSize: 11.5 }}>{formatBytes(u.usedBytes)}</span>
                   </td>
                   <td className="num">
-                    <input
-                      type="number"
-                      min={0}
-                      step="any"
-                      defaultValue={+(u.quotaBytes / GiB).toFixed(2)}
-                      aria-label={t('users.quotaFor', { name: u.username })}
-                      onBlur={(e) => {
-                        const bytes = Math.round(Number(e.currentTarget.value) * GiB)
-                        if (bytes !== u.quotaBytes) void update(u, { quotaBytes: bytes })
-                      }}
-                    />
+                    <div className="row" style={{ justifyContent: 'flex-end', flexWrap: 'nowrap' }}>
+                      <label className="check" style={{ fontSize: 12.5 }}>
+                        <input
+                          type="checkbox"
+                          checked={unlimited(u.quotaBytes)}
+                          onChange={(e) => update(u, { quotaBytes: e.target.checked ? -1 : 5 * GiB })}
+                          aria-label={t('users.unlimitedFor', { name: u.username })}
+                        />
+                        {t('unlimited')}
+                      </label>
+                      {!unlimited(u.quotaBytes) && (
+                        <input
+                          key={u.quotaBytes}
+                          type="number"
+                          min={0}
+                          step="any"
+                          defaultValue={+(u.quotaBytes / GiB).toFixed(2)}
+                          aria-label={t('users.quotaFor', { name: u.username })}
+                          onBlur={(e) => {
+                            const bytes = Math.round(Number(e.currentTarget.value) * GiB)
+                            if (bytes !== u.quotaBytes) void update(u, { quotaBytes: bytes })
+                          }}
+                        />
+                      )}
+                    </div>
                   </td>
                   <td>
                     {u.id !== me.id && (

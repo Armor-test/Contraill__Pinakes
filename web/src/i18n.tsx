@@ -4,6 +4,8 @@ import { createContext, useContext, useEffect, useMemo, useState, type ReactNode
 
 const en = {
   loading: 'Loading…',
+  retry: 'Try again',
+  unlimited: 'unlimited',
   logout: 'Sign out',
   'nav.storage': 'Storage',
   'nav.admin': 'Admin',
@@ -13,11 +15,12 @@ const en = {
   'nav.users': 'Users',
   'nav.settings': 'Settings',
 
-  'auth.setup': 'Initial setup',
+  'auth.first': 'Create the owner account',
   'auth.login': 'Sign in',
   'auth.register': 'Create account',
-  'auth.setupHint': 'The setup token is printed in the server logs (setup_token).',
-  'auth.setupToken': 'Setup token',
+  'auth.firstHint': 'This Pinakes server is new. The first account becomes the owner, who manages users, storage and settings.',
+  'auth.usernameOrEmail': 'Username or email',
+  'auth.email': 'Email',
   'auth.username': 'Username',
   'auth.password': 'Password',
   'auth.toRegister': 'No account? Create one',
@@ -26,6 +29,7 @@ const en = {
 
   'overview.sub': 'Your storage and the Drive accounts behind it.',
   'overview.quota': 'Your quota',
+  'overview.unlimitedNote': 'No quota limit: you can store as much as the storage pool has room for. Space other users are uploading into stays reserved for them.',
   'stat.used': 'Used',
   'stat.of': 'of {total}',
   'stat.inFlight': 'In flight',
@@ -86,6 +90,7 @@ const en = {
   'users.active': 'active',
   'users.disabled': 'disabled',
   'users.quotaFor': 'Quota for {name} (GiB)',
+  'users.unlimitedFor': 'No quota limit for {name}',
   'users.enabledFor': '{name} can sign in',
 
   'settings.sub': 'Preferences for you and this server.',
@@ -102,8 +107,9 @@ const en = {
 
   'err.invalid_credentials': 'Wrong username or password.',
   'err.invalid_credentials_format': 'Username must be 3–32 characters (a-z, 0-9, . _ -) and the password at least 6 characters.',
-  'err.invalid_setup_token': 'Invalid setup token.',
-  'err.owner_exists': 'Setup has already been completed.',
+  'err.owner_exists': 'This server already has an owner.',
+  'err.email_taken': 'This email address is already used by another account.',
+  'err.db_unavailable': 'The database is not reachable right now. Pinakes will continue once it is back.',
   'err.username_taken': 'This username is taken.',
   'err.registration_closed': 'Registration is closed.',
   'err.account_disabled': 'This account is disabled.',
@@ -196,6 +202,8 @@ export const isKey = (k: string): k is Key => k in en
 
 const tr: Record<Key, string> = {
   loading: 'Yükleniyor…',
+  retry: 'Tekrar dene',
+  unlimited: 'sınırsız',
   logout: 'Çıkış',
   'nav.storage': 'Depolama',
   'nav.admin': 'Yönetim',
@@ -205,11 +213,12 @@ const tr: Record<Key, string> = {
   'nav.users': 'Kullanıcılar',
   'nav.settings': 'Ayarlar',
 
-  'auth.setup': 'İlk kurulum',
+  'auth.first': 'Owner hesabını oluştur',
   'auth.login': 'Giriş',
   'auth.register': 'Kayıt ol',
-  'auth.setupHint': 'Kurulum anahtarı sunucu loglarında yazar (setup_token).',
-  'auth.setupToken': 'Kurulum anahtarı',
+  'auth.firstHint': 'Bu Pinakes sunucusu yeni. İlk hesap; kullanıcıları, depolamayı ve ayarları yöneten owner olur.',
+  'auth.usernameOrEmail': 'Kullanıcı adı veya e-posta',
+  'auth.email': 'E-posta',
   'auth.username': 'Kullanıcı adı',
   'auth.password': 'Parola',
   'auth.toRegister': 'Hesabın yok mu? Kayıt ol',
@@ -218,6 +227,7 @@ const tr: Record<Key, string> = {
 
   'overview.sub': 'Depolama alanın ve arkasındaki Drive hesapları.',
   'overview.quota': 'Kotan',
+  'overview.unlimitedNote': 'Kota sınırın yok: depolama havuzunda yer olduğu kadar saklayabilirsin. Diğer kullanıcıların süren yüklemeleri için ayrılan alan onlara kalır.',
   'stat.used': 'Kullanılan',
   'stat.of': '/ {total}',
   'stat.inFlight': 'Yükleniyor',
@@ -278,6 +288,7 @@ const tr: Record<Key, string> = {
   'users.active': 'aktif',
   'users.disabled': 'devre dışı',
   'users.quotaFor': '{name} kotası (GiB)',
+  'users.unlimitedFor': '{name} için kota sınırı yok',
   'users.enabledFor': '{name} giriş yapabilir',
 
   'settings.sub': 'Sana ve bu sunucuya ait tercihler.',
@@ -294,8 +305,9 @@ const tr: Record<Key, string> = {
 
   'err.invalid_credentials': 'Kullanıcı adı veya parola hatalı.',
   'err.invalid_credentials_format': 'Kullanıcı adı 3–32 karakter (a-z, 0-9, . _ -), parola en az 6 karakter olmalı.',
-  'err.invalid_setup_token': 'Kurulum anahtarı geçersiz.',
-  'err.owner_exists': 'Kurulum zaten tamamlanmış.',
+  'err.owner_exists': 'Bu sunucunun zaten bir owner hesabı var.',
+  'err.email_taken': 'Bu e-posta adresi başka bir hesapta kullanılıyor.',
+  'err.db_unavailable': 'Veritabanına şu an ulaşılamıyor. Geri geldiğinde Pinakes devam edecek.',
   'err.username_taken': 'Bu kullanıcı adı alınmış.',
   'err.registration_closed': 'Kayıtlar kapalı.',
   'err.account_disabled': 'Hesap devre dışı.',

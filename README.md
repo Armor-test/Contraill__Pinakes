@@ -8,7 +8,7 @@ Pinakes needs **no domain, reverse proxy or internet exposure**. Run it on a hom
 
 ## Features so far
 
-- Multi-user accounts: a one-time setup token creates the first owner, registration is closed by default, and every user has a personal quota. Users can change their password, the owner can reset others, and a `reset-password` command covers a forgotten owner password ([docs/PASSWORD_RESET.md](docs/PASSWORD_RESET.md)).
+- Multi-user accounts: on a fresh server the first registered account becomes the owner (no token or CLI step, see [docs/INITIAL_SETUP.md](docs/INITIAL_SETUP.md)); registration is then closed by default. The owner has no quota limit; other users get a personal quota. Users can change their password, the owner can reset others, and a `reset-password` command covers a forgotten owner password ([docs/PASSWORD_RESET.md](docs/PASSWORD_RESET.md)).
 - Encrypted, resumable chunked uploads with end-to-end SHA-256 verification, plus verified downloads.
 - Google Drive connection over OAuth with the narrow `drive.file` scope. Pinakes can only see files it created.
 - A storage pool of any number of Drive accounts: chunks go to the account with the lowest projected fill ratio, physical space is reserved atomically, and full, throttled or signed-out accounts are routed around.
@@ -22,7 +22,7 @@ Pinakes needs **no domain, reverse proxy or internet exposure**. Run it on a hom
 
 ```sh
 make up        # app + MongoDB replica set (auth on; password in .env) on http://localhost:8080
-docker compose logs app | grep setup_token   # use it to create the owner in the web UI
+# open http://localhost:8080 and register: the first account becomes the owner
 ```
 
 To connect Drives, set `PINAKES_GOOGLE_CLIENT_ID` and `PINAKES_GOOGLE_CLIENT_SECRET` (see [Google OAuth](#google-oauth)).
@@ -65,7 +65,6 @@ For backend-only work you can also run `cd backend && go run ./cmd/pinakes` with
 | `PINAKES_OAUTH_REDIRECT_URL` | `http://localhost:8080/api/v1/drive/callback` | must match the OAuth client |
 | `PINAKES_SHARE_BASE_URL` | empty | base for share links; empty uses `PINAKES_APP_URL`, then the browser's address |
 | `PINAKES_GOOGLE_CLIENT_ID` / `_SECRET` | empty | enables connecting Drives |
-| `PINAKES_SETUP_TOKEN` | random, logged at start | one-time token for creating the owner |
 | `PINAKES_COOKIE_SECURE` | `true` | set to `false` only for plain-HTTP LAN access |
 | `PINAKES_CLIENT_IP_HEADER` | empty | e.g. `CF-Connecting-IP` or `X-Forwarded-For` behind a proxy |
 | `PINAKES_TRUSTED_PROXIES` | empty | IPs/CIDRs of your proxies; the header above is ignored unless the request comes from one of them |

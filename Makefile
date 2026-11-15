@@ -16,7 +16,7 @@ down:
 # Throwaway stacks use a throwaway database password.
 THROWAWAY_DB = PINAKES_MONGO_ROOT_PASSWORD=throwawayrootpassword PINAKES_MONGO_PASSWORD=throwawayapppassword
 TEST = $(THROWAWAY_DB) docker compose -p pinakes-test --profile test
-E2E  = $(THROWAWAY_DB) PINAKES_SETUP_TOKEN=e2e-setup-token PINAKES_COOKIE_SECURE=false PINAKES_PORT=8081 PINAKES_FAKE_DRIVE=1 \
+E2E  = $(THROWAWAY_DB) PINAKES_COOKIE_SECURE=false PINAKES_PORT=8081 PINAKES_FAKE_DRIVE=1 \
        docker compose -p pinakes-e2e --profile e2e
 
 test:          ## Go unit + Mongo integration, gofmt/vet, web lint/build, OpenAPI lint
@@ -61,9 +61,9 @@ deploy: ship   ## Install/update the CasaOS app on $(REMOTE) (port 8080)
 	  sudo sh $(REMOTE_DIR)/deploy/casaos/enable-mongo-auth.sh $(CASAOS_SECRETS) && \
 	  sudo docker compose -p pinakes -f /var/lib/casaos/apps/pinakes/docker-compose.yml up -d --wait'
 
-E2E_REMOTE = cd $(REMOTE_DIR) && $(THROWAWAY_DB) PINAKES_SETUP_TOKEN=e2e-setup-token PINAKES_COOKIE_SECURE=false PINAKES_PORT=8081 PINAKES_FAKE_DRIVE=1 docker compose -p pinakes-e2e
+E2E_REMOTE = cd $(REMOTE_DIR) && $(THROWAWAY_DB) PINAKES_COOKIE_SECURE=false PINAKES_PORT=8081 PINAKES_FAKE_DRIVE=1 docker compose -p pinakes-e2e
 e2e-remote: ship ## Throwaway stack on $(REMOTE):8081, Playwright runs locally
 	ssh $(REMOTE) '$(E2E_REMOTE) up -d --wait --no-build app'
 	cd web && PINAKES_E2E_URL=http://$(REMOTE_HOST):8081 \
-	  PINAKES_SETUP_TOKEN=e2e-setup-token PINAKES_E2E_CHROMIUM=$${PINAKES_E2E_CHROMIUM:-$$(command -v chromium || true)} \
+	  PINAKES_E2E_CHROMIUM=$${PINAKES_E2E_CHROMIUM:-$$(command -v chromium || true)} \
 	  npx playwright test; status=$$?; ssh $(REMOTE) '$(E2E_REMOTE) down -v'; exit $$status

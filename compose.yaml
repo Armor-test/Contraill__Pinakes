@@ -37,7 +37,6 @@ services:
       PINAKES_MONGO_URI: mongodb://mongo:27017/?replicaSet=rs0
       PINAKES_MONGO_USERNAME: pinakes_app
       PINAKES_MONGO_PASSWORD: ${PINAKES_MONGO_PASSWORD:?set PINAKES_MONGO_PASSWORD (make up writes one to .env)}
-      PINAKES_SETUP_TOKEN: ${PINAKES_SETUP_TOKEN:-}
       PINAKES_COOKIE_SECURE: ${PINAKES_COOKIE_SECURE:-true}
       PINAKES_APP_URL: ${PINAKES_APP_URL:-}
       PINAKES_OAUTH_REDIRECT_URL: ${PINAKES_OAUTH_REDIRECT_URL:-http://localhost:8080/api/v1/drive/callback}
@@ -108,7 +107,6 @@ services:
     network_mode: service:app
     environment:
       PINAKES_E2E_URL: http://localhost:8080
-      PINAKES_SETUP_TOKEN: ${PINAKES_SETUP_TOKEN:-}
       CI: ${CI:-}
     command: ["sh", "-c", "npm ci && npx playwright test --output /tmp/test-results"]
     depends_on:

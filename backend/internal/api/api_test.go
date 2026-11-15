@@ -25,8 +25,6 @@ import (
 	"go.mongodb.org/mongo-driver/v2/bson"
 )
 
-const setupToken = "test-setup-token"
-
 type env struct {
 	t   *testing.T
 	srv *httptest.Server
@@ -35,7 +33,7 @@ type env struct {
 
 func newEnv(t *testing.T) *env {
 	st := storetest.New(t)
-	s := New(config.Config{DefaultQuota: 1 << 30}, st, setupToken)
+	s := New(config.Config{DefaultQuota: 1 << 30}, st)
 	master, _, err := keys.LoadOrCreate(filepath.Join(t.TempDir(), "master.key"))
 	if err != nil {
 		t.Fatal(err)
@@ -92,14 +90,15 @@ func (c *client) must(want int, method, path string, body any) map[string]any {
 }
 
 func creds(user string) map[string]string {
-	return map[string]string{"username": user, "password": "long enough password"}
+	return map[string]string{"username": user, "email": user + "@example.com", "password": "long enough password"}
 }
 
+// owner registers the first account, which becomes the Owner.
 func (e *env) owner() *client {
 	c := e.client()
-	body := creds("owner")
-	body["setupToken"] = setupToken
-	c.must(201, "POST", "/api/v1/setup", body)
+	if u := c.must(201, "POST", "/api/v1/auth/register", creds("owner")); u["role"] != "OWNER" {
+		e.t.Fatalf("first account role = %v", u["role"])
+	}
 	return c
 }
 
@@ -115,15 +114,36 @@ func TestHealthOK(t *testing.T) {
 	e.client().must(200, "GET", "/api/v1/health", nil)
 }
 
-func TestConcurrentSetupCreatesOneOwner(t *testing.T) {
+func TestFirstRegistrationBecomesOwner(t *testing.T) {
+	e := newEnv(t)
+	if inst := e.client().must(200, "GET", "/api/v1/instance", nil); inst["firstRun"] != true {
+		t.Fatalf("fresh install: %v", inst)
+	}
+	e.client().must(400, "POST", "/api/v1/auth/register", map[string]string{"username": "owner", "email": "not-an-email", "password": "long enough password"})
+	owner := e.owner()
+	me := owner.must(200, "GET", "/api/v1/auth/me", nil)
+	if me["email"] != "owner@example.com" || me["quotaBytes"] != float64(-1) {
+		t.Fatalf("owner = %v (want email and unlimited quota)", me)
+	}
+	if inst := e.client().must(200, "GET", "/api/v1/instance", nil); inst["firstRun"] != false || inst["registrationOpen"] != false {
+		t.Fatalf("after owner: %v", inst)
+	}
+	e.client().must(403, "POST", "/api/v1/auth/register", creds("second")) // closed by default
+	// Sign in with the email address as well as the username.
+	e.client().must(200, "POST", "/api/v1/auth/login", map[string]string{"username": "OWNER@example.com", "password": "long enough password"})
+	owner.must(200, "PATCH", "/api/v1/admin/settings", map[string]bool{"registrationOpen": true})
+	dup := creds("someoneelse")
+	dup["email"] = "owner@example.com"
+	e.client().must(409, "POST", "/api/v1/auth/register", dup)
+}
+
+func TestConcurrentFirstRegistrationsCreateOneOwner(t *testing.T) {
 	e := newEnv(t)
 	codes := make(chan int, 10)
 	var wg sync.WaitGroup
 	for i := range 10 {
 		wg.Go(func() {
-			body := creds(fmt.Sprintf("owner%d", i))
-			body["setupToken"] = setupToken
-			code, _ := e.client().do("POST", "/api/v1/setup", body)
+			code, _ := e.client().do("POST", "/api/v1/auth/register", creds(fmt.Sprintf("owner%d", i)))
 			codes <- code
 		})
 	}
@@ -134,25 +154,52 @@ func TestConcurrentSetupCreatesOneOwner(t *testing.T) {
 		switch c {
 		case 201:
 			created++
-		case 403, 409: // lost the race: token already consumed or owner index hit
+		case 403: // lost the race; ordinary registration is closed
 		default:
 			t.Fatalf("unexpected status %d", c)
 		}
 	}
 	if created != 1 {
-		t.Fatalf("%d owners created", created)
+		t.Fatalf("%d accounts created, want exactly one owner", created)
 	}
-	inst := e.client().must(200, "GET", "/api/v1/instance", nil)
-	if inst["setupRequired"] != false {
-		t.Fatalf("instance = %v", inst)
+	n, _ := e.api.Store.DB.Collection("users").CountDocuments(context.Background(), bson.M{"role": "OWNER"})
+	if n != 1 {
+		t.Fatalf("%d owners", n)
 	}
 }
 
-func TestSetupRejectsBadToken(t *testing.T) {
+func TestExistingAccountsWithoutOwnerAreNotClaimable(t *testing.T) {
 	e := newEnv(t)
-	body := creds("owner")
-	body["setupToken"] = "wrong"
-	e.client().must(403, "POST", "/api/v1/setup", body)
+	// e.g. a restored or hand-edited database: accounts exist, none is Owner.
+	if _, err := e.api.Store.CreateUser(context.Background(), "someone", "", "h", store.RoleUser, 0); err != nil {
+		t.Fatal(err)
+	}
+	if inst := e.client().must(200, "GET", "/api/v1/instance", nil); inst["firstRun"] != false {
+		t.Fatalf("instance with accounts reported as fresh: %v", inst)
+	}
+	e.client().must(403, "POST", "/api/v1/auth/register", creds("intruder"))
+}
+
+func TestUnavailableDatabaseIsNotAFreshInstall(t *testing.T) {
+	s := New(config.Config{}, unreachableStore(t))
+	srv := httptest.NewServer(s.Handler())
+	defer srv.Close()
+	for _, req := range []struct{ method, path, body string }{
+		{"GET", "/api/v1/instance", ""},
+		{"POST", "/api/v1/auth/register", `{"username":"owner","email":"o@example.com","password":"long enough password"}`},
+	} {
+		r, _ := http.NewRequest(req.method, srv.URL+req.path, strings.NewReader(req.body))
+		r.Header.Set("Content-Type", "application/json")
+		res, err := http.DefaultClient.Do(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, _ := io.ReadAll(res.Body)
+		res.Body.Close()
+		if res.StatusCode != 503 || !bytes.Contains(b, []byte("db_unavailable")) {
+			t.Fatalf("%s %s with DB down: %d %s", req.method, req.path, res.StatusCode, b)
+		}
+	}
 }
 
 func TestRegistrationClosedByDefault(t *testing.T) {

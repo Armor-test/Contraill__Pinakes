@@ -2,7 +2,7 @@ import { useState, type FormEvent } from 'react'
 import { api, errorText, type User } from '../api'
 import { useI18n } from '../i18n'
 
-type Mode = 'setup' | 'login' | 'register'
+type Mode = 'first' | 'login' | 'register'
 
 export function AuthForm({ mode, onDone, onSwitch }: { mode: Mode; onDone: (u: User) => void; onSwitch?: () => void }) {
   const { t } = useI18n()
@@ -16,7 +16,7 @@ export function AuthForm({ mode, onDone, onSwitch }: { mode: Mode; onDone: (u: U
     setBusy(true)
     setError('')
     try {
-      onDone(await api<User>('POST', mode === 'setup' ? '/setup' : `/auth/${mode}`, f))
+      onDone(await api<User>('POST', mode === 'login' ? '/auth/login' : '/auth/register', f))
     } catch (err) {
       setError(errorText(err, t))
     } finally {
@@ -27,19 +27,17 @@ export function AuthForm({ mode, onDone, onSwitch }: { mode: Mode; onDone: (u: U
   return (
     <form className="card" onSubmit={submit}>
       <h2>{title}</h2>
-      {mode === 'setup' && (
-        <>
-          <p className="muted">{t('auth.setupHint')}</p>
-          <label className="field">
-            {t('auth.setupToken')}
-            <input name="setupToken" required autoComplete="off" />
-          </label>
-        </>
-      )}
+      {mode === 'first' && <p className="muted">{t('auth.firstHint')}</p>}
       <label className="field">
-        {t('auth.username')}
+        {mode === 'login' ? t('auth.usernameOrEmail') : t('auth.username')}
         <input name="username" required autoComplete="username" />
       </label>
+      {mode !== 'login' && (
+        <label className="field">
+          {t('auth.email')}
+          <input name="email" type="email" required autoComplete="email" />
+        </label>
+      )}
       <label className="field">
         {t('auth.password')}
         <input

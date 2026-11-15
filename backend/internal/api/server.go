@@ -24,20 +24,18 @@ import (
 )
 
 type Server struct {
-	Store  *store.Store
-	Config config.Config
-	Keys   *keys.Master
-	Engine *storage.Engine
-	Pool   *storage.GooglePool // nil when Google OAuth is not configured
-	OAuth  *oauth2.Config
-	// SetupToken authorizes creating the first Owner; empty once an owner exists.
-	SetupToken    string
-	limiter       *auth.Limiter // login/setup/register/unlock attempts
+	Store         *store.Store
+	Config        config.Config
+	Keys          *keys.Master
+	Engine        *storage.Engine
+	Pool          *storage.GooglePool // nil when Google OAuth is not configured
+	OAuth         *oauth2.Config
+	limiter       *auth.Limiter // login/register/unlock attempts
 	publicLimiter *auth.Limiter // all unauthenticated share traffic
 }
 
-func New(cfg config.Config, st *store.Store, setupToken string) *Server {
-	return &Server{Store: st, Config: cfg, SetupToken: setupToken,
+func New(cfg config.Config, st *store.Store) *Server {
+	return &Server{Store: st, Config: cfg,
 		limiter: auth.NewLimiter(10, 15*time.Minute), publicLimiter: auth.NewLimiter(300, time.Minute)}
 }
 
@@ -48,7 +46,6 @@ func (s *Server) Routes() map[string]http.HandlerFunc {
 		"GET /api/v1/health":   s.health,
 		"GET /api/v1/instance": s.instance,
 
-		"POST /api/v1/setup":         s.setup,
 		"POST /api/v1/auth/register": s.register,
 		"POST /api/v1/auth/login":    s.login,
 		"POST /api/v1/auth/logout":   s.logout,
@@ -149,6 +146,8 @@ func fail(w http.ResponseWriter, r *http.Request, err error) {
 		writeError(w, http.StatusNotFound, "not_found")
 	case errors.Is(err, store.ErrUsernameTaken):
 		writeError(w, http.StatusConflict, "username_taken")
+	case errors.Is(err, store.ErrEmailTaken):
+		writeError(w, http.StatusConflict, "email_taken")
 	case errors.Is(err, store.ErrOwnerExists):
 		writeError(w, http.StatusConflict, "owner_exists")
 	case errors.Is(err, store.ErrNameTaken):

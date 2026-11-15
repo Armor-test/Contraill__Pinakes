@@ -60,7 +60,7 @@ func (s *Server) updateUser(w http.ResponseWriter, r *http.Request, owner *store
 	if !readJSON(w, r, &body) {
 		return
 	}
-	if body.QuotaBytes != nil && *body.QuotaBytes < 0 {
+	if body.QuotaBytes != nil && *body.QuotaBytes < 0 && *body.QuotaBytes != store.UnlimitedQuota {
 		writeError(w, http.StatusBadRequest, "invalid_request")
 		return
 	}

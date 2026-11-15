@@ -44,6 +44,10 @@ func Connect(ctx context.Context, uri, dbName string) (*Store, error) {
 		_ = client.Disconnect(context.Background())
 		return nil, fmt.Errorf("mongo indexes: %w", err)
 	}
+	if err := st.migrate(ctx); err != nil {
+		_ = client.Disconnect(context.Background())
+		return nil, fmt.Errorf("mongo migrations: %w", err)
+	}
 	return st, nil
 }
 
@@ -51,6 +55,8 @@ func (s *Store) ensureIndexes(ctx context.Context) error {
 	idx := map[string][]mongo.IndexModel{
 		"users": {
 			{Keys: bson.D{{Key: "username", Value: 1}}, Options: options.Index().SetUnique(true)},
+			{Keys: bson.D{{Key: "email", Value: 1}}, Options: options.Index().SetName("email_unique").SetUnique(true).
+				SetPartialFilterExpression(bson.M{"email": bson.M{"$type": "string"}})},
 			{Keys: bson.D{{Key: "role", Value: 1}}, Options: options.Index().SetName("single_owner").SetUnique(true).
 				SetPartialFilterExpression(bson.M{"role": RoleOwner})},
 		},

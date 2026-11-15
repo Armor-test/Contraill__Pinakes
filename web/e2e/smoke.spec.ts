@@ -6,18 +6,18 @@ test('backend is healthy', async ({ request }) => {
   expect(await res.json()).toEqual({ status: 'ok', db: 'ok' })
 })
 
-test('setup, upload, download, share with password and limit, language, re-login', async ({ page, browser }) => {
-  const token = process.env.PINAKES_SETUP_TOKEN
-  if (!token) throw new Error('PINAKES_SETUP_TOKEN must match the server under test')
+test('first registration, upload, download, share with password and limit, language, re-login', async ({ page, browser }) => {
   const nav = (name: string) => page.getByRole('link', { name, exact: true })
   const content = Buffer.from('hello from the pinakes e2e test\n'.repeat(1000))
 
   await page.goto('/')
   await expect(page.locator('html')).toHaveAttribute('lang', 'en')
-  await page.getByLabel('Setup token').fill(token)
+  // A fresh server: the first registration (no token) becomes the owner.
+  await expect(page.getByRole('heading', { name: 'Create the owner account' })).toBeVisible()
   await page.getByLabel('Username').fill('owner')
+  await page.getByLabel('Email').fill('owner@example.com')
   await page.getByLabel('Password').fill('e2e owner password')
-  await page.getByRole('button', { name: 'Initial setup' }).click()
+  await page.getByRole('button', { name: 'Create the owner account' }).click()
 
   // Folder + upload through the UI, then a byte-exact download.
   await nav('Files').click()
@@ -72,7 +72,8 @@ test('setup, upload, download, share with password and limit, language, re-login
   await page.getByLabel('Dil').selectOption('en')
 
   await page.getByRole('button', { name: 'Sign out' }).click()
-  await page.getByLabel('Username').fill('owner')
+  await expect(page.getByRole('heading', { name: 'Sign in' })).toBeVisible() // registration is closed now
+  await page.getByLabel('Username or email').fill('owner@example.com')
   await page.getByLabel('Password').fill('e2e owner password')
   await page.getByRole('button', { name: 'Sign in' }).click()
   await nav('Files').click()

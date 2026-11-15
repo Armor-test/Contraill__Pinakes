@@ -22,16 +22,19 @@ var (
 	ErrNotFound      = errors.New("not found")
 	ErrOwnerExists   = errors.New("owner already exists")
 	ErrUsernameTaken = errors.New("username taken")
+	ErrEmailTaken    = errors.New("email taken")
 	ErrQuotaExceeded = errors.New("quota exceeded")
 )
 
 type User struct {
 	ID           bson.ObjectID `bson:"_id" json:"id"`
 	Username     string        `bson:"username" json:"username"`
+	Email        string        `bson:"email,omitempty" json:"email,omitempty"`
 	PasswordHash string        `bson:"passwordHash" json:"-"`
 	Role         Role          `bson:"role" json:"role"`
 	Disabled     bool          `bson:"disabled" json:"disabled"`
-	// QuotaBytes is a logical per-user limit, not physically reserved space.
+	// QuotaBytes is a logical per-user limit, not physically reserved space;
+	// UnlimitedQuota (the Owner's default) means only physical capacity limits.
 	QuotaBytes    int64     `bson:"quotaBytes" json:"quotaBytes"`
 	UsedBytes     int64     `bson:"usedBytes" json:"usedBytes"`
 	ReservedBytes int64     `bson:"reservedBytes" json:"reservedBytes"`
@@ -40,12 +43,16 @@ type User struct {
 
 func (s *Store) users() *mongo.Collection { return s.DB.Collection("users") }
 
+// UnlimitedQuota marks a user without a logical quota.
+const UnlimitedQuota int64 = -1
+
 // CreateUser inserts a user. At most one OWNER can ever exist: a unique partial
-// index makes concurrent first-owner setups race-free (ErrOwnerExists).
-func (s *Store) CreateUser(ctx context.Context, username, passwordHash string, role Role, quota int64) (*User, error) {
+// index makes concurrent first-owner registrations race-free (ErrOwnerExists).
+func (s *Store) CreateUser(ctx context.Context, username, email, passwordHash string, role Role, quota int64) (*User, error) {
 	u := &User{
 		ID:           bson.NewObjectID(),
 		Username:     username,
+		Email:        email,
 		PasswordHash: passwordHash,
 		Role:         role,
 		QuotaBytes:   quota,
@@ -55,12 +62,29 @@ func (s *Store) CreateUser(ctx context.Context, username, passwordHash string, r
 		switch {
 		case mongo.IsDuplicateKeyError(err) && strings.Contains(err.Error(), "single_owner"):
 			return nil, ErrOwnerExists
+		case mongo.IsDuplicateKeyError(err) && strings.Contains(err.Error(), "email"):
+			return nil, ErrEmailTaken
 		case mongo.IsDuplicateKeyError(err):
 			return nil, ErrUsernameTaken
 		}
 		return nil, err
 	}
 	return u, nil
+}
+
+// UserCount distinguishes a fresh installation (0) from one with accounts.
+// Errors are returned as-is so an unreachable database is never mistaken for
+// an empty one.
+func (s *Store) UserCount(ctx context.Context) (int64, error) {
+	return s.users().CountDocuments(ctx, bson.M{})
+}
+
+// UserByLogin finds a user by username or, when login contains "@", by email.
+func (s *Store) UserByLogin(ctx context.Context, login string) (*User, error) {
+	if strings.Contains(login, "@") {
+		return s.findUser(ctx, bson.M{"email": login})
+	}
+	return s.findUser(ctx, bson.M{"username": login})
 }
 
 func (s *Store) HasOwner(ctx context.Context) (bool, error) {
@@ -126,9 +150,12 @@ func (s *Store) UpdateUser(ctx context.Context, id bson.ObjectID, up UserUpdate)
 func (s *Store) ReserveQuota(ctx context.Context, userID bson.ObjectID, n int64) error {
 	res, err := s.users().UpdateOne(ctx, bson.M{
 		"_id": userID,
-		"$expr": bson.M{"$lte": bson.A{
-			bson.M{"$add": bson.A{"$usedBytes", "$reservedBytes", n}}, "$quotaBytes",
-		}},
+		"$or": bson.A{
+			bson.M{"quotaBytes": bson.M{"$lt": 0}}, // unlimited
+			bson.M{"$expr": bson.M{"$lte": bson.A{
+				bson.M{"$add": bson.A{"$usedBytes", "$reservedBytes", n}}, "$quotaBytes",
+			}}},
+		},
 	}, bson.M{"$inc": bson.M{"reservedBytes": n}})
 	if err != nil {
 		return err

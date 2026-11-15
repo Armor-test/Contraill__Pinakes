@@ -24,7 +24,7 @@ func unreachableStore(t *testing.T) *store.Store {
 }
 
 func TestHealthReportsDBDown(t *testing.T) {
-	s := New(config.Config{}, unreachableStore(t), "")
+	s := New(config.Config{}, unreachableStore(t))
 	rec := httptest.NewRecorder()
 	s.Handler().ServeHTTP(rec, httptest.NewRequest("GET", "/api/v1/health", nil))
 	if rec.Code != 503 || !strings.Contains(rec.Body.String(), `"db":"down"`) {
@@ -40,7 +40,7 @@ func TestUnknownAPIRouteIsJSON404EvenWithSPA(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "index.html"), []byte("<html>app</html>"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	h := New(config.Config{WebDir: dir}, unreachableStore(t), "").Handler()
+	h := New(config.Config{WebDir: dir}, unreachableStore(t)).Handler()
 
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest("GET", "/api/v1/nope", nil))
@@ -56,7 +56,7 @@ func TestUnknownAPIRouteIsJSON404EvenWithSPA(t *testing.T) {
 }
 
 func TestCrossSiteWritesRejected(t *testing.T) {
-	h := New(config.Config{}, unreachableStore(t), "tok").Handler()
+	h := New(config.Config{}, unreachableStore(t)).Handler()
 	req := httptest.NewRequest("POST", "/api/v1/auth/login", strings.NewReader(`{}`))
 	req.Header.Set("Sec-Fetch-Site", "cross-site")
 	rec := httptest.NewRecorder()

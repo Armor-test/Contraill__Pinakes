@@ -42,44 +42,39 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [setupRequired, registrationOpen]
+                required: [firstRun, registrationOpen]
                 properties:
-                  setupRequired: { type: boolean }
+                  firstRun: { type: boolean, description: "The database answered and holds no accounts: show owner registration" }
                   registrationOpen: { type: boolean }
                   publicSharing: { type: boolean }
                   shareBaseUrl: { type: string, description: "Empty: build share links from the browser's origin" }
 
-  /api/v1/setup:
+  /api/v1/auth/register:
     post:
-      operationId: setupOwner
+      operationId: register
       security: []
-      summary: Create the first Owner with the one-time setup token (atomic, once)
+      summary: Register; the first account on a fresh server becomes the Owner
+      description: |
+        With no accounts at all, the registration creates the Owner (exactly one, even
+        under concurrent requests). Afterwards it succeeds only while the Owner keeps
+        registration open. An unreachable database answers 503, never as a fresh server.
       requestBody:
         required: true
         content:
           application/json:
             schema:
               type: object
-              required: [setupToken, username, password]
+              required: [username, email, password]
               properties:
-                setupToken: { type: string }
                 username: { type: string }
-                password: { type: string, format: password }
+                email: { type: string, format: email }
+                password: { type: string, format: password, minLength: 6 }
       responses:
         "201": { $ref: "#/components/responses/Me" }
+        "400": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
         "409": { $ref: "#/components/responses/Error" }
-        "429": { $ref: "#/components/responses/Error" }
-
-  /api/v1/auth/register:
-    post:
-      operationId: register
-      security: []
-      summary: Self-registration; only when the Owner has opened registration
-      requestBody: { $ref: "#/components/requestBodies/Credentials" }
-      responses:
-        "201": { $ref: "#/components/responses/Me" }
-        "403": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
 
   /api/v1/auth/login:
     post:
@@ -704,7 +699,8 @@ components:
         username: { type: string }
         role: { type: string, enum: [OWNER, USER] }
         disabled: { type: boolean }
-        quotaBytes: { type: integer, format: int64, description: "Logical limit, not reserved physical space" }
+        email: { type: string, format: email }
+        quotaBytes: { type: integer, format: int64, description: "Logical limit, not reserved physical space; -1 = unlimited (Owner default)" }
         usedBytes: { type: integer, format: int64 }
         reservedBytes: { type: integer, format: int64, description: Held by uploads in progress }
         createdAt: { type: string, format: date-time }

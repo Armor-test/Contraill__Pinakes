@@ -3,6 +3,7 @@ package store_test
 import (
 	"context"
 	"errors"
+	"os"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -47,7 +48,7 @@ func TestConcurrentOwnerCreationYieldsExactlyOne(t *testing.T) {
 	var wg sync.WaitGroup
 	for i := range 20 {
 		wg.Go(func() {
-			_, err := s.CreateUser(ctx, "owner"+string(rune('a'+i)), "h", store.RoleOwner, 0)
+			_, err := s.CreateUser(ctx, "owner"+string(rune('a'+i)), "", "h", store.RoleOwner, 0)
 			switch {
 			case err == nil:
 				ok.Add(1)
@@ -66,17 +67,17 @@ func TestConcurrentOwnerCreationYieldsExactlyOne(t *testing.T) {
 
 func TestDuplicateUsername(t *testing.T) {
 	s := storetest.New(t)
-	if _, err := s.CreateUser(ctx, "alice", "h", store.RoleUser, 0); err != nil {
+	if _, err := s.CreateUser(ctx, "alice", "", "h", store.RoleUser, 0); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.CreateUser(ctx, "alice", "h", store.RoleUser, 0); !errors.Is(err, store.ErrUsernameTaken) {
+	if _, err := s.CreateUser(ctx, "alice", "", "h", store.RoleUser, 0); !errors.Is(err, store.ErrUsernameTaken) {
 		t.Fatalf("want ErrUsernameTaken, got %v", err)
 	}
 }
 
 func TestParallelReservationsNeverExceedQuota(t *testing.T) {
 	s := storetest.New(t)
-	u, err := s.CreateUser(ctx, "alice", "h", store.RoleUser, 100)
+	u, err := s.CreateUser(ctx, "alice", "", "h", store.RoleUser, 100)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -115,7 +116,7 @@ func TestParallelReservationsNeverExceedQuota(t *testing.T) {
 
 func TestSessionsDieWithDisabledUser(t *testing.T) {
 	s := storetest.New(t)
-	u, _ := s.CreateUser(ctx, "alice", "h", store.RoleUser, 0)
+	u, _ := s.CreateUser(ctx, "alice", "", "h", store.RoleUser, 0)
 	if err := s.CreateSession(ctx, "tok", u.ID, time.Hour); err != nil {
 		t.Fatal(err)
 	}
@@ -139,8 +140,8 @@ func TestSessionsDieWithDisabledUser(t *testing.T) {
 
 func TestEntriesAreOwnerScoped(t *testing.T) {
 	s := storetest.New(t)
-	a, _ := s.CreateUser(ctx, "alice", "h", store.RoleUser, 0)
-	b, _ := s.CreateUser(ctx, "bob", "h", store.RoleUser, 0)
+	a, _ := s.CreateUser(ctx, "alice", "", "h", store.RoleUser, 0)
+	b, _ := s.CreateUser(ctx, "bob", "", "h", store.RoleUser, 0)
 
 	bf, err := s.CreateFolder(ctx, b.ID, nil, "secret")
 	if err != nil {
@@ -168,7 +169,7 @@ func TestEntriesAreOwnerScoped(t *testing.T) {
 
 func TestFolderDeleteRespectsChildren(t *testing.T) {
 	s := storetest.New(t)
-	u, _ := s.CreateUser(ctx, "alice", "h", store.RoleUser, 0)
+	u, _ := s.CreateUser(ctx, "alice", "", "h", store.RoleUser, 0)
 	parent, _ := s.CreateFolder(ctx, u.ID, nil, "p")
 	child, err := s.CreateFolder(ctx, u.ID, &parent.ID, "c")
 	if err != nil {
@@ -248,5 +249,51 @@ func TestQuotaRefreshKeepsWritesGoogleHasNotCounted(t *testing.T) {
 	_ = s.SetDriveQuota(ctx, d.ID, 15*GiB, 10*GiB)
 	if g := get(); g.UnaccountedBytes != 0 || !g.UnaccountedSince.IsZero() || g.Status != store.DriveActive {
 		t.Fatalf("after trust window: unaccounted=%d since=%v status=%s", g.UnaccountedBytes, g.UnaccountedSince, g.Status)
+	}
+}
+
+func TestEmailLoginUnlimitedQuotaAndMigrations(t *testing.T) {
+	s := storetest.New(t)
+	o, err := s.CreateUser(ctx, "boss", "boss@example.com", "h", store.RoleOwner, store.UnlimitedQuota)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.UserByLogin(ctx, "boss@example.com"); err != nil || got.ID != o.ID {
+		t.Fatalf("by email: %v", err)
+	}
+	if got, err := s.UserByLogin(ctx, "boss"); err != nil || got.ID != o.ID {
+		t.Fatalf("by username: %v", err)
+	}
+	if _, err := s.CreateUser(ctx, "other", "boss@example.com", "h", store.RoleUser, 0); !errors.Is(err, store.ErrEmailTaken) {
+		t.Fatalf("duplicate email: %v", err)
+	}
+	for _, name := range []string{"a", "b"} { // users without email never collide
+		if _, err := s.CreateUser(ctx, "noemail-"+name, "", "h", store.RoleUser, 0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.ReserveQuota(ctx, o.ID, 1<<50); err != nil {
+		t.Fatalf("unlimited quota refused a reservation: %v", err)
+	}
+	if n, err := s.UserCount(ctx); err != nil || n != 3 {
+		t.Fatalf("count = %d %v", n, err)
+	}
+}
+
+func TestOwnerQuotaMigration(t *testing.T) {
+	s := storetest.New(t)
+	o, _ := s.CreateUser(ctx, "legacy-owner", "", "h", store.RoleOwner, 5<<30) // created before the change
+	if _, err := s.DB.Collection("settings").UpdateOne(ctx, bson.M{"_id": "instance"},
+		bson.M{"$pull": bson.M{"migrations": "2026-11-15-owner-unlimited-quota"}}); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := store.Connect(ctx, os.Getenv("PINAKES_TEST_MONGO_URI"), s.DB.Name()) // runs migrations
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.Close(ctx)
+	got, _ := reopened.UserByID(ctx, o.ID)
+	if got.QuotaBytes != store.UnlimitedQuota {
+		t.Fatalf("owner quota after migration = %d", got.QuotaBytes)
 	}
 }

@@ -57,11 +57,19 @@ function Workspace() {
     setMe(null)
   }
 
-  if (error) return <div className="auth"><p role="alert">{errorText(error, t)}</p></div>
+  if (error)
+    return (
+      <div className="auth">
+        <div className="auth-card">
+          <p role="alert">{errorText(error, t)}</p>
+          <button className="btn" onClick={() => location.reload()}>{t('retry')}</button>
+        </div>
+      </div>
+    )
   if (!instance) return <div className="auth"><p className="muted">{t('loading')}</p></div>
 
   if (!me) {
-    const mode = instance.setupRequired ? 'setup' : authMode
+    const mode = instance.firstRun ? 'first' : authMode
     return (
       <div className="auth">
         <div className="auth-card">
@@ -70,11 +78,11 @@ function Workspace() {
             key={mode}
             mode={mode}
             onDone={(u) => {
-              setInstance({ ...instance, setupRequired: false })
+              setInstance({ ...instance, firstRun: false })
               setMe(u)
             }}
             onSwitch={
-              mode === 'setup' || (!instance.registrationOpen && mode === 'login')
+              mode === 'first' || (!instance.registrationOpen && mode === 'login')
                 ? undefined
                 : () => setAuthMode(mode === 'login' ? 'register' : 'login')
             }

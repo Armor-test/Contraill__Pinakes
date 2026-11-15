@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type DragEvent, type FormEvent, type ReactNode } from 'react'
-import { api, errorText, formatBytes, type Entry, type User } from '../api'
+import { api, errorText, formatBytes, unlimited, type Entry, type User } from '../api'
 import { useI18n } from '../i18n'
 import { Bar, Icon } from '../ui'
 import { uploadFile } from '../upload'
@@ -209,7 +209,7 @@ export function Files({ me, onChange, setCrumbs, shareBase, sharing }: { me: Use
         )}
       </div>
       <p className="muted" style={{ margin: 0, fontSize: 12.5 }}>
-        {formatBytes(me.usedBytes)} / {formatBytes(me.quotaBytes)} · {t('files.quotaNote')}
+        {formatBytes(me.usedBytes)} / {unlimited(me.quotaBytes) ? t('unlimited') : formatBytes(me.quotaBytes)} · {t('files.quotaNote')}
       </p>
     </>
   )

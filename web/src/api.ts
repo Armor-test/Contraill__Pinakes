@@ -3,6 +3,7 @@ import { isKey, type T } from './i18n'
 export type User = {
   id: string
   username: string
+  email?: string
   role: 'OWNER' | 'USER'
   disabled: boolean
   quotaBytes: number
@@ -30,7 +31,7 @@ export type DriveAccount = {
   quotaUsage: number
   quotaCheckedAt: string
 }
-export type Instance = { setupRequired: boolean; registrationOpen: boolean; publicSharing: boolean; shareBaseUrl: string }
+export type Instance = { firstRun: boolean; registrationOpen: boolean; publicSharing: boolean; shareBaseUrl: string }
 export type Share = {
   id: string
   slug: string
@@ -83,3 +84,6 @@ export function formatBytes(n: number): string {
   }
   return `${n.toFixed(i === 0 ? 0 : 1)} ${units[i]}`
 }
+
+/** Quotas below zero mean "unlimited" (the Owner's default). */
+export const unlimited = (quota: number) => quota < 0

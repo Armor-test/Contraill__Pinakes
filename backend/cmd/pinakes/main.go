@@ -212,17 +212,10 @@ func run() error {
 	}
 	defer st.Close(context.Background())
 
-	setupToken := ""
-	hasOwner, err := st.HasOwner(connectCtx)
-	if err != nil {
+	if n, err := st.UserCount(connectCtx); err != nil {
 		return err
-	}
-	if !hasOwner {
-		setupToken = cfg.SetupToken
-		if setupToken == "" {
-			setupToken = auth.NewToken()
-		}
-		slog.Warn("no owner yet: open the web UI and use this setup token", "setup_token", setupToken)
+	} else if n == 0 {
+		slog.Info("fresh installation: open the web UI and register; the first account becomes the owner")
 	}
 
 	keyPath := filepath.Join(cfg.DataDir, "master.key")
@@ -237,7 +230,7 @@ func run() error {
 		return fmt.Errorf("%w (%s)", err, keyPath)
 	}
 
-	a := api.New(cfg, st, setupToken)
+	a := api.New(cfg, st)
 	a.Keys = master
 	var drives storage.Providers = &storage.StaticPool{}
 	if os.Getenv("PINAKES_FAKE_DRIVE") == "1" {

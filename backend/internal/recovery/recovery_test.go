@@ -62,7 +62,7 @@ func TestRestoreAfterTotalDatabaseLoss(t *testing.T) {
 	survivingDrive := drive.NewFakeDrive(0) // Google keeps the objects
 	pool := &storage.StaticPool{Providers: map[bson.ObjectID]drive.Provider{acc.ID: survivingDrive}}
 	old := &storage.Engine{Store: oldDB, Keys: master, Drives: pool}
-	owner, _ := oldDB.CreateUser(ctx, "owner", "hash", store.RoleOwner, 1<<40)
+	owner, _ := oldDB.CreateUser(ctx, "owner", "", "hash", store.RoleOwner, 1<<40)
 
 	big := make([]byte, format.ChunkSize+12345)
 	_, _ = rand.Read(big)

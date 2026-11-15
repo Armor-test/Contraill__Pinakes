@@ -16,7 +16,31 @@ var (
 	ErrQuotaExceeded = errors.New("drive: storage quota exceeded")
 	ErrRateLimited   = errors.New("drive: rate limited")
 	ErrAuth          = errors.New("drive: authorization required")
+	// ErrUnavailable is a transient failure (network, timeout, 5xx); the grant
+	// is still valid and the call may be retried later.
+	ErrUnavailable = errors.New("drive: temporarily unavailable")
 )
+
+// Class names an error for logs and the Owner dashboard without leaking
+// provider messages (which may contain file or account details).
+func Class(err error) string {
+	switch {
+	case err == nil:
+		return ""
+	case errors.Is(err, ErrAuth):
+		return "auth_required"
+	case errors.Is(err, ErrRateLimited):
+		return "rate_limited"
+	case errors.Is(err, ErrQuotaExceeded):
+		return "storage_full"
+	case errors.Is(err, ErrNotFound):
+		return "not_found"
+	case errors.Is(err, ErrUnavailable):
+		return "unavailable"
+	default:
+		return "error"
+	}
+}
 
 type Quota struct {
 	Limit int64 // total bytes; 0 means unlimited/unknown

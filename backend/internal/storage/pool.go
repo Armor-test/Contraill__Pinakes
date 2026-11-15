@@ -13,17 +13,18 @@ import (
 	"golang.org/x/oauth2"
 )
 
-// GooglePool resolves stored Drive accounts to authenticated clients.
-type GooglePool struct {
-	Store *store.Store
-	Keys  *keys.Master
-	OAuth *oauth2.Config
+// Pool resolves stored Drive accounts to authenticated clients through a
+// Connector (Google, or the fake one for test stacks).
+type Pool struct {
+	Store     *store.Store
+	Keys      *keys.Master
+	Connector drive.Connector
 
 	mu    sync.Mutex
 	cache map[bson.ObjectID]drive.Provider
 }
 
-func (p *GooglePool) Get(ctx context.Context, id bson.ObjectID) (drive.Provider, error) {
+func (p *Pool) Get(ctx context.Context, id bson.ObjectID) (drive.Provider, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if prov, ok := p.cache[id]; ok {
@@ -37,8 +38,8 @@ func (p *GooglePool) Get(ctx context.Context, id bson.ObjectID) (drive.Provider,
 	if err != nil {
 		return nil, err
 	}
-	prov, err := drive.NewGoogle(ctx, p.OAuth, tok, acc.FolderID, func(t *oauth2.Token) {
-		if err := p.Store.SetDriveToken(context.Background(), id, p.SealToken(id, t), store.DriveActive); err != nil {
+	prov, err := p.Connector.Client(ctx, tok, acc.FolderID, func(t *oauth2.Token) {
+		if err := p.Store.SetDriveGrant(context.Background(), id, p.SealToken(id, t), nil); err != nil {
 			slog.Error("persist refreshed drive token", "drive", id.Hex(), "error", err)
 		}
 	})
@@ -52,19 +53,41 @@ func (p *GooglePool) Get(ctx context.Context, id bson.ObjectID) (drive.Provider,
 	return prov, nil
 }
 
+// CheckAuth forces a token refresh: nil means the grant still works (and the
+// fresh token is stored); drive.ErrAuth means Google rejected it.
+func (p *Pool) CheckAuth(ctx context.Context, id bson.ObjectID) error {
+	acc, err := p.Store.Drive(ctx, id)
+	if err != nil {
+		return err
+	}
+	tok, err := p.OpenToken(acc)
+	if err != nil {
+		return err
+	}
+	fresh, err := p.Connector.Refresh(ctx, tok)
+	if err != nil {
+		return err
+	}
+	if err := p.Store.SetDriveGrant(ctx, id, p.SealToken(id, fresh), nil); err != nil {
+		return err
+	}
+	p.Forget(id)
+	return nil
+}
+
 // Forget drops a cached client (account reconnected or removed).
-func (p *GooglePool) Forget(id bson.ObjectID) {
+func (p *Pool) Forget(id bson.ObjectID) {
 	p.mu.Lock()
 	delete(p.cache, id)
 	p.mu.Unlock()
 }
 
-func (p *GooglePool) SealToken(id bson.ObjectID, t *oauth2.Token) []byte {
+func (p *Pool) SealToken(id bson.ObjectID, t *oauth2.Token) []byte {
 	b, _ := json.Marshal(t)
 	return p.Keys.Seal(keys.PurposeToken, id.Hex(), b)
 }
 
-func (p *GooglePool) OpenToken(acc *store.DriveAccount) (*oauth2.Token, error) {
+func (p *Pool) OpenToken(acc *store.DriveAccount) (*oauth2.Token, error) {
 	b, err := p.Keys.Open(keys.PurposeToken, acc.ID.Hex(), acc.Token)
 	if err != nil {
 		return nil, err

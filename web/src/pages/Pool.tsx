@@ -3,7 +3,15 @@ import { api, errorText, formatBytes, type DriveAccount } from '../api'
 import { useI18n, type Key } from '../i18n'
 import { Bar, Cells, Icon, toneFor } from '../ui'
 
-const statusTone = { ACTIVE: 'ok', FULL: 'warn', THROTTLED: 'warn', AUTH_REQUIRED: 'danger', DISABLED: undefined } as const
+const statusTone = {
+  HEALTHY: 'ok',
+  AUTH_REQUIRED: 'danger',
+  UNAVAILABLE: 'warn',
+  RATE_LIMITED: 'warn',
+  STORAGE_FULL: 'warn',
+  DRAINING: 'info',
+  DISABLED: undefined,
+} as const
 
 export function StatusPill({ status }: { status: DriveAccount['status'] }) {
   const { t } = useI18n()
@@ -21,9 +29,10 @@ export function DriveSummary({ d }: { d: DriveAccount }) {
   )
 }
 
-async function connect(setError: (s: string) => void, t: (k: Key) => string) {
+/** Starts Google consent; with driveId it reauthorizes that account (email preselected). */
+async function connect(setError: (s: string) => void, t: (k: Key) => string, driveId?: string) {
   try {
-    const { url } = await api<{ url: string }>('POST', '/admin/drives/connect')
+    const { url } = await api<{ url: string }>('POST', '/admin/drives/connect', driveId ? { driveId } : {})
     location.href = url
   } catch (e) {
     setError(errorText(e, t))
@@ -96,7 +105,9 @@ function Vault({ d, onChange }: { d: DriveAccount; onChange: () => void }) {
 }
 
 function DriveCard({ d, onChange, onError }: { d: DriveAccount; onChange: () => void; onError: (s: string) => void }) {
-  const { t } = useI18n()
+  const { t, lang } = useI18n()
+  const fmt = new Intl.DateTimeFormat(lang, { dateStyle: 'short', timeStyle: 'short' })
+  const when = (iso?: string) => (iso ? fmt.format(new Date(iso)) : t('pool.never'))
   const limit = d.quotaLimit
   const pinakes = limit ? d.storedBytes / limit : 0
   const reserved = limit ? d.reservedBytes / limit : 0
@@ -126,14 +137,22 @@ function DriveCard({ d, onChange, onError }: { d: DriveAccount; onChange: () => 
         <span>{t('pool.objects', { n: String(d.objects) })} · {formatBytes(d.storedBytes)}</span>
         <span>{limit ? formatBytes(limit) : t('pool.unlimited')}</span>
       </div>
+      <dl className="facts">
+        {d.displayName && (<><dt>{t('pool.name')}</dt><dd>{d.displayName}</dd></>)}
+        <dt>{t('pool.free')}</dt><dd className="mono">{limit ? formatBytes(Math.max(0, limit - d.quotaUsage)) : '—'}</dd>
+        <dt>{t('pool.lastApi')}</dt><dd className="mono">{when(d.lastApiSuccessAt)}</dd>
+        <dt>{t('pool.lastRefresh')}</dt><dd className="mono">{when(d.lastTokenRefreshAt)}</dd>
+        {d.lastError && (<><dt>{t('pool.lastError')}</dt><dd className="mono">{t(`drivErr.${d.lastError}` as Key)} · {when(d.lastErrorAt)}</dd></>)}
+      </dl>
+      {d.status === 'AUTH_REQUIRED' && <p className="notice" role="alert">{t('pool.authHelp')}</p>}
       <div className="drive-actions">
         <Vault d={d} onChange={onChange} />
         <div className="drive-actions push">
           {d.status === 'AUTH_REQUIRED' ? (
-            <button className="btn primary" onClick={() => connect(onError, t)}>{t('pool.reconnect')}</button>
+            <button className="btn primary" onClick={() => connect(onError, t, d.id)}>{t('pool.reconnect')}</button>
           ) : (
-            <button className="btn ghost" onClick={() => act(() => api('PATCH', `/admin/drives/${d.id}`, { disabled: d.status !== 'DISABLED' }))}>
-              {d.status === 'DISABLED' ? t('pool.resume') : t('pool.pause')}
+            <button className="btn ghost" onClick={() => act(() => api('PATCH', `/admin/drives/${d.id}`, { disabled: d.storage !== 'DISABLED' }))}>
+              {d.storage === 'DISABLED' ? t('pool.resume') : t('pool.pause')}
             </button>
           )}
           <button
@@ -157,7 +176,8 @@ export function Pool() {
   const [error, setError] = useState('')
   const [version, setVersion] = useState(0)
   // ?drive=connected|denied|failed is set by the OAuth callback redirect.
-  const [result] = useState(() => new URLSearchParams(location.search).get('drive'))
+  const [params] = useState(() => new URLSearchParams(location.search))
+  const result = params.get('drive')
 
   useEffect(() => {
     if (result) history.replaceState(null, '', location.pathname + location.hash)
@@ -184,6 +204,10 @@ export function Pool() {
         </div>
       </div>
       {result === 'connected' && <p className="notice ok" role="status">{t('pool.connected')}</p>}
+      {result === 'reconnected' && <p className="notice ok" role="status">{t('pool.reconnected')}</p>}
+      {result === 'wrong_account' && (
+        <p role="alert">{t('pool.wrongAccount', { expected: params.get('expected') ?? '?', got: params.get('got') ?? '?' })}</p>
+      )}
       {result === 'denied' && <p className="notice">{t('pool.denied')}</p>}
       {result === 'failed' && <p role="alert">{t('pool.failed')}</p>}
       {needsTunnel && <p className="notice">{t('pool.localhost')}</p>}

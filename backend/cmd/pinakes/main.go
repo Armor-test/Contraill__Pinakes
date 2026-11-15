@@ -180,13 +180,21 @@ func recoveryDecrypt() int {
 	return 0
 }
 
-func fakeDriveAccount(ctx context.Context, st *store.Store) (bson.ObjectID, error) {
+// fakeDriveAccount gives a test stack one ready account, connected through
+// the fake connector exactly like a real consent would.
+func fakeDriveAccount(ctx context.Context, st *store.Store, pool *storage.Pool) error {
 	const email = "fake-drive@pinakes.invalid"
-	if acc, err := st.DriveByEmail(ctx, email); err == nil {
-		return acc.ID, nil
+	id := drive.FakeIdentity(email)
+	if _, err := st.DriveByGoogleID(ctx, id.GoogleID); err == nil {
+		return nil
 	}
-	acc := &store.DriveAccount{ID: bson.NewObjectID(), Email: email, Status: store.DriveActive}
-	return acc.ID, st.CreateDrive(ctx, acc)
+	tok, err := pool.Connector.Exchange(ctx, email, "")
+	if err != nil {
+		return err
+	}
+	acc := &store.DriveAccount{ID: bson.NewObjectID(), GoogleID: id.GoogleID, Email: email, DisplayName: id.DisplayName, FolderID: "fake-folder"}
+	acc.Token = pool.SealToken(acc.ID, tok)
+	return st.CreateDrive(ctx, acc)
 }
 
 func run() error {
@@ -233,20 +241,23 @@ func run() error {
 	a := api.New(cfg, st)
 	a.Keys = master
 	var drives storage.Providers = &storage.StaticPool{}
-	if os.Getenv("PINAKES_FAKE_DRIVE") == "1" {
-		// Test stacks only: one in-memory account so E2E can exercise uploads
-		// and sharing without Google. Everything stored is lost on restart.
-		slog.Warn("PINAKES_FAKE_DRIVE=1: files are kept in memory and lost on restart; never use this in production")
-		id, err := fakeDriveAccount(connectCtx, st)
-		if err != nil {
+	switch {
+	case os.Getenv("PINAKES_FAKE_DRIVE") == "1":
+		// Test stacks only: simulated Google consent and in-memory Drives, so
+		// E2E can exercise connecting, reauthorizing, uploads and sharing.
+		// Everything stored is lost on restart.
+		slog.Warn("PINAKES_FAKE_DRIVE=1: simulated Google accounts in memory; never use this in production")
+		a.Connector = drive.NewFakeConnector("/api/v1/dev/fake-google")
+		a.Pool = &storage.Pool{Store: st, Keys: master, Connector: a.Connector}
+		if err := fakeDriveAccount(connectCtx, st, a.Pool); err != nil {
 			return err
 		}
-		drives = &storage.StaticPool{Providers: map[bson.ObjectID]drive.Provider{id: drive.NewFakeDrive(0)}}
-	} else if cfg.GoogleID != "" && cfg.GoogleSecret != "" {
-		a.OAuth = drive.OAuthConfig(cfg.GoogleID, cfg.GoogleSecret, cfg.OAuthRedirectURL)
-		a.Pool = &storage.GooglePool{Store: st, Keys: master, OAuth: a.OAuth}
 		drives = a.Pool
-	} else {
+	case cfg.GoogleID != "" && cfg.GoogleSecret != "":
+		a.Connector = drive.NewGoogleConnector(cfg.GoogleID, cfg.GoogleSecret, cfg.OAuthRedirectURL)
+		a.Pool = &storage.Pool{Store: st, Keys: master, Connector: a.Connector}
+		drives = a.Pool
+	default:
 		slog.Warn("PINAKES_GOOGLE_CLIENT_ID/SECRET not set: Drive accounts cannot be connected")
 	}
 	a.Engine = &storage.Engine{Store: st, Keys: master, Drives: drives}

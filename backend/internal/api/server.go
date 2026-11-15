@@ -20,7 +20,6 @@ import (
 	"github.com/Contraill/Pinakes/backend/internal/keys"
 	"github.com/Contraill/Pinakes/backend/internal/storage"
 	"github.com/Contraill/Pinakes/backend/internal/store"
-	"golang.org/x/oauth2"
 )
 
 type Server struct {
@@ -28,10 +27,10 @@ type Server struct {
 	Config        config.Config
 	Keys          *keys.Master
 	Engine        *storage.Engine
-	Pool          *storage.GooglePool // nil when Google OAuth is not configured
-	OAuth         *oauth2.Config
-	limiter       *auth.Limiter // login/register/unlock attempts
-	publicLimiter *auth.Limiter // all unauthenticated share traffic
+	Pool          *storage.Pool   // nil when no Drive connector is configured
+	Connector     drive.Connector // Google, or the fake one on test stacks
+	limiter       *auth.Limiter   // login/register/unlock attempts
+	publicLimiter *auth.Limiter   // all unauthenticated share traffic
 }
 
 func New(cfg config.Config, st *store.Store) *Server {
@@ -99,6 +98,10 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "not_found")
 	})
+	if _, fake := s.Connector.(*drive.FakeConnector); fake { // test stacks only
+		mux.HandleFunc("GET /api/v1/dev/fake-google", s.fakeConsent)
+		mux.HandleFunc("POST /api/v1/dev/fake-google/revoke", s.ownerOnly(s.fakeRevoke))
+	}
 	if s.Config.WebDir != "" {
 		mux.Handle("/", spa(s.Config.WebDir))
 	}
@@ -174,6 +177,8 @@ func fail(w http.ResponseWriter, r *http.Request, err error) {
 		writeError(w, http.StatusInsufficientStorage, "drive_full")
 	case errors.Is(err, drive.ErrRateLimited):
 		writeError(w, http.StatusServiceUnavailable, "drive_rate_limited")
+	case errors.Is(err, drive.ErrUnavailable):
+		writeError(w, http.StatusServiceUnavailable, "drive_unavailable")
 	case errors.Is(err, drive.ErrAuth):
 		writeError(w, http.StatusServiceUnavailable, "drive_auth_required")
 	case errors.Is(err, errors.ErrUnsupported):

@@ -362,7 +362,19 @@ paths:
   /api/v1/admin/drives/connect:
     post:
       operationId: connectDrive
-      summary: Start Google OAuth (drive.file); returns the consent URL (Owner)
+      summary: Start Google OAuth (drive.file, PKCE); returns the consent URL (Owner)
+      description: |
+        With `driveId`, reauthorizes that account: Google preselects its email
+        (login_hint) and the callback accepts only the same Google account
+        (stable permissionId). Without it, a known Google account is reattached
+        to its existing entry instead of being duplicated.
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                driveId: { type: string }
       responses:
         "200":
           description: Consent URL
@@ -416,7 +428,7 @@ paths:
         - { name: code, in: query, schema: { type: string } }
         - { name: error, in: query, schema: { type: string } }
       responses:
-        "303": { description: "Back to the web UI with ?drive=connected|denied|failed" }
+        "303": { description: "Back to the web UI with ?drive=connected|reconnected|wrong_account|denied|failed (wrong_account adds expected/got)" }
         "400": { $ref: "#/components/responses/Error" }
 
   /api/v1/admin/recovery-export:
@@ -767,7 +779,19 @@ components:
       properties:
         id: { type: string }
         email: { type: string }
-        status: { type: string, enum: [ACTIVE, FULL, THROTTLED, AUTH_REQUIRED, DISABLED] }
+        googleId: { type: string, description: "Google's stable account ID (Drive permissionId)" }
+        displayName: { type: string }
+        auth: { type: string, enum: [OK, AUTH_REQUIRED] }
+        storage: { type: string, enum: [ACTIVE, FULL, DRAINING, DISABLED] }
+        status:
+          type: string
+          enum: [HEALTHY, AUTH_REQUIRED, UNAVAILABLE, RATE_LIMITED, STORAGE_FULL, DRAINING, DISABLED]
+          description: Derived from auth, storage and transient conditions, for display
+        lastApiSuccessAt: { type: string, format: date-time }
+        lastTokenRefreshAt: { type: string, format: date-time }
+        lastError: { type: string, description: "Error class only (auth_required, auth_transient, rate_limited, storage_full, unavailable, not_found, error)" }
+        lastErrorAt: { type: string, format: date-time }
+        unavailableUntil: { type: string, format: date-time }
         reservedBytes: { type: integer, format: int64, description: Held by chunk uploads in flight }
         throttledUntil: { type: string, format: date-time }
         hasCredentials: { type: boolean, description: "Saved sign-in details exist (never returned here)" }

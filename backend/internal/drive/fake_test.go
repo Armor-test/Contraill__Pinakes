@@ -5,8 +5,14 @@ import (
 	"context"
 	"errors"
 	"io"
+	"net"
+	"net/http"
+	"net/url"
 	"strings"
 	"testing"
+
+	"golang.org/x/oauth2"
+	"google.golang.org/api/googleapi"
 )
 
 func TestFakeDriveRoundTripAndQuota(t *testing.T) {
@@ -88,5 +94,31 @@ func TestFakeDriveFaults(t *testing.T) {
 	cancel()
 	if _, err := f.Quota(cctx); !errors.Is(err, context.Canceled) {
 		t.Fatalf("want context.Canceled, got %v", err)
+	}
+}
+
+func TestErrorClassification(t *testing.T) {
+	resp := func(code int) *http.Response { return &http.Response{StatusCode: code} }
+	for _, tc := range []struct {
+		err  error
+		want error
+	}{
+		{&oauth2.RetrieveError{ErrorCode: "invalid_grant", Response: resp(400)}, ErrAuth},
+		{&oauth2.RetrieveError{Response: resp(503)}, ErrUnavailable},
+		{&oauth2.RetrieveError{Response: resp(429)}, ErrRateLimited},
+		{&oauth2.RetrieveError{Response: resp(401)}, ErrAuth},
+		{&url.Error{Op: "Post", URL: "https://oauth2.googleapis.com/token", Err: &net.DNSError{IsTimeout: true}}, ErrUnavailable},
+		{context.DeadlineExceeded, ErrUnavailable},
+		{&googleapi.Error{Code: 503}, ErrUnavailable},
+		{&googleapi.Error{Code: 404}, ErrNotFound},
+		{&googleapi.Error{Code: 403, Errors: []googleapi.ErrorItem{{Reason: "storageQuotaExceeded"}}}, ErrQuotaExceeded},
+		{&googleapi.Error{Code: 403, Errors: []googleapi.ErrorItem{{Reason: "userRateLimitExceeded"}}}, ErrRateLimited},
+	} {
+		if got := mapErr(tc.err); !errors.Is(got, tc.want) {
+			t.Errorf("mapErr(%v) = %v, want %v", tc.err, got, tc.want)
+		}
+	}
+	if Class(mapErr(&oauth2.RetrieveError{Response: resp(502)})) != "unavailable" {
+		t.Fatal("a token endpoint outage must not read as a revoked grant")
 	}
 }

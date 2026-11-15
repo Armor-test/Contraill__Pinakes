@@ -192,3 +192,7 @@ label.check { display: inline-flex; align-items: center; gap: 8px; cursor: point
 .share-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; align-items: end; }
 .link-field { flex-wrap: nowrap; }
 .link-field input { min-width: 0; font-size: 12.5px; }
+
+.facts { display: grid; grid-template-columns: auto 1fr; gap: 2px 12px; margin: 0; font-size: 12px; }
+.facts dt { color: var(--faint); }
+.facts dd { margin: 0; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

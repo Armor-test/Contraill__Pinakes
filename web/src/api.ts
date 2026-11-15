@@ -22,7 +22,14 @@ export type Entry = {
 export type DriveAccount = {
   id: string
   email: string
-  status: 'ACTIVE' | 'FULL' | 'THROTTLED' | 'AUTH_REQUIRED' | 'DISABLED'
+  displayName?: string
+  auth: 'OK' | 'AUTH_REQUIRED'
+  storage: 'ACTIVE' | 'FULL' | 'DRAINING' | 'DISABLED'
+  status: 'HEALTHY' | 'AUTH_REQUIRED' | 'UNAVAILABLE' | 'RATE_LIMITED' | 'STORAGE_FULL' | 'DRAINING' | 'DISABLED'
+  lastApiSuccessAt?: string
+  lastTokenRefreshAt?: string
+  lastError?: string
+  lastErrorAt?: string
   reservedBytes: number
   hasCredentials: boolean
   objects: number

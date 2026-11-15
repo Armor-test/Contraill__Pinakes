@@ -48,9 +48,10 @@ type Engine struct {
 	// PerDriveUploads caps concurrent chunk uploads per account (default 2).
 	PerDriveUploads int
 
-	mu      sync.Mutex
-	slots   map[bson.ObjectID]chan struct{}
-	backoff map[bson.ObjectID]time.Duration
+	mu        sync.Mutex
+	slots     map[bson.ObjectID]chan struct{}
+	backoff   map[bson.ObjectID]time.Duration
+	lastNoted map[bson.ObjectID]time.Time
 }
 
 func (e *Engine) slot(id bson.ObjectID) chan struct{} {
@@ -131,33 +132,67 @@ func (e *Engine) whyNoCandidates(ctx context.Context) error {
 		return err
 	}
 	for _, a := range accs {
-		if a.Status == store.DriveActive || a.Status == store.DriveFull {
-			return ErrPoolFull // full, or every usable account is throttled right now
+		if a.Auth == store.AuthOK && (a.Storage == store.StorageActive || a.Storage == store.StorageFull) {
+			return ErrPoolFull // full, or every usable account is throttled or unavailable right now
 		}
 	}
 	return ErrNoDrive
 }
 
+// AuthChecker can tell a stale access token from a revoked grant by forcing
+// a token refresh (the Google pool implements it).
+type AuthChecker interface {
+	CheckAuth(ctx context.Context, id bson.ObjectID) error
+}
+
 // noteResult turns provider errors into account states so placement routes
-// around the problem: FULL, THROTTLED (exponential backoff) or AUTH_REQUIRED.
+// around the problem: FULL, rate limited (exponential backoff), or
+// AUTH_REQUIRED — but only after a forced refresh confirms Google rejects the
+// grant; transient failures never ask the Owner to reauthorize.
 func (e *Engine) noteResult(ctx context.Context, id bson.ObjectID, err error) {
 	ctx = context.WithoutCancel(ctx)
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	if e.backoff == nil {
-		e.backoff = map[bson.ObjectID]time.Duration{}
-	}
 	switch {
 	case err == nil:
+		e.mu.Lock()
 		delete(e.backoff, id)
+		due := time.Since(e.lastNoted[id]) > time.Minute // one DB write per account per minute
+		if due {
+			if e.lastNoted == nil {
+				e.lastNoted = map[bson.ObjectID]time.Time{}
+			}
+			e.lastNoted[id] = time.Now()
+		}
+		e.mu.Unlock()
+		if due {
+			_ = e.Store.NoteDriveSuccess(ctx, id, time.Now().UTC())
+		}
 	case errors.Is(err, drive.ErrRateLimited):
+		e.mu.Lock()
+		if e.backoff == nil {
+			e.backoff = map[bson.ObjectID]time.Duration{}
+		}
 		d := min(max(2*e.backoff[id], 30*time.Second), 15*time.Minute)
 		e.backoff[id] = d
+		e.mu.Unlock()
 		_ = e.Store.ThrottleDrive(ctx, id, time.Now().Add(d))
 	case errors.Is(err, drive.ErrQuotaExceeded):
 		_ = e.Store.MarkDriveFull(ctx, id)
+		_ = e.Store.NoteDriveError(ctx, id, "storage_full")
 	case errors.Is(err, drive.ErrAuth):
-		_ = e.Store.SetDriveStatus(ctx, id, store.DriveAuthRequired)
+		if c, ok := e.Drives.(AuthChecker); ok {
+			cerr := c.CheckAuth(ctx, id)
+			if cerr == nil { // the refresh worked: the access token was just stale
+				_ = e.Store.NoteDriveError(ctx, id, "auth_transient")
+				return
+			}
+			if !errors.Is(cerr, drive.ErrAuth) { // could not reach Google to find out
+				_ = e.Store.NoteDriveError(ctx, id, drive.Class(cerr))
+				return
+			}
+		}
+		_ = e.Store.SetDriveAuthRequired(ctx, id)
+	case errors.Is(err, drive.ErrUnavailable):
+		_ = e.Store.NoteDriveError(ctx, id, "unavailable")
 	}
 }
 
@@ -168,7 +203,7 @@ func (e *Engine) RefreshQuotas(ctx context.Context) {
 		return
 	}
 	for _, a := range accs {
-		if a.Status != store.DriveActive && a.Status != store.DriveFull {
+		if a.Auth != store.AuthOK || a.Storage == store.StorageDisabled {
 			continue
 		}
 		if err := e.RefreshQuota(ctx, a.ID); err != nil {

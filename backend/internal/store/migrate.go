@@ -17,11 +17,38 @@ type migration struct {
 }
 
 var migrations = []migration{
+	{"2026-11-15-drive-state-split", func(ctx context.Context, s *Store) error {
+		// One combined status became separate auth and storage states.
+		for old, to := range map[string][2]string{
+			"ACTIVE": {string(AuthOK), string(StorageActive)}, "FULL": {string(AuthOK), string(StorageFull)},
+			"AUTH_REQUIRED": {string(AuthRequired), string(StorageActive)}, "DISABLED": {string(AuthOK), string(StorageDisabled)},
+		} {
+			if _, err := s.drives().UpdateMany(ctx, bson.M{"status": old},
+				bson.M{"$set": bson.M{"auth": to[0], "storage": to[1]}, "$unset": bson.M{"status": ""}}); err != nil {
+				return err
+			}
+		}
+		if _, err := s.drives().UpdateMany(ctx, bson.M{"auth": bson.M{"$exists": false}}, bson.M{"$set": bson.M{"auth": AuthOK}}); err != nil {
+			return err
+		}
+		_, err := s.drives().UpdateMany(ctx, bson.M{"storage": bson.M{"$exists": false}}, bson.M{"$set": bson.M{"storage": StorageActive}})
+		return err
+	}},
 	{"2026-11-15-owner-unlimited-quota", func(ctx context.Context, s *Store) error {
 		_, err := s.users().UpdateMany(ctx, bson.M{"role": RoleOwner, "quotaBytes": bson.M{"$gte": 0}},
 			bson.M{"$set": bson.M{"quotaBytes": UnlimitedQuota}})
 		return err
 	}},
+}
+
+// ReapplyMigrations runs every migration again (they are idempotent). Restore
+// uses it: a bundle from an older version brings data in its old shape.
+func (s *Store) ReapplyMigrations(ctx context.Context) error {
+	if _, err := s.DB.Collection("settings").UpdateOne(ctx, bson.M{"_id": settingsID},
+		bson.M{"$set": bson.M{"migrations": bson.A{}}}, options.UpdateOne().SetUpsert(true)); err != nil {
+		return err
+	}
+	return s.migrate(ctx)
 }
 
 func (s *Store) migrate(ctx context.Context) error {

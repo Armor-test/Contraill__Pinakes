@@ -55,7 +55,7 @@ func TestRestoreAfterTotalDatabaseLoss(t *testing.T) {
 		t.Fatal(err)
 	}
 	oldDB := storetest.New(t)
-	acc := &store.DriveAccount{ID: bson.NewObjectID(), Email: "pool@example.com", Status: store.DriveActive}
+	acc := &store.DriveAccount{ID: bson.NewObjectID(), Email: "pool@example.com"}
 	if err := oldDB.CreateDrive(ctx, acc); err != nil {
 		t.Fatal(err)
 	}

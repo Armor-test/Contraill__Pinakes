@@ -181,3 +181,17 @@ D-006'daki setup token tamamen kaldırıldı: kod, yapılandırma, arayüz, belg
 - **Kayıt alanları:** kullanıcı adı, e-posta ve parola. E-posta kısmi unique index'lidir (e-postası olmayan eski kullanıcılar çakışmaz). Girişte kullanıcı adı veya e-posta kabul edilir.
 - **Owner kotası:** sınırsızdır (`quotaBytes = -1`; §13). Fiziksel kapasite ve diğer kullanıcıların rezervasyonları yine geçerlidir. Mevcut Owner'lar ilk açılışta idempotent bir migration ile sınırsıza geçer.
 - **Migration mekanizması:** `store/migrate.go`, ileriye dönük ve idempotent adımları settings belgesindeki `migrations` listesiyle tek sefer çalıştırır.
+
+## D-016 — Drive hesap kimliği, durum ayrımı ve yeniden yetkilendirme (2026-11-15)
+
+- **Kimlik:** hesaplar Google'ın kalıcı `permissionId`'si (`googleId`) ile tanınır; e-posta yalnız etikettir. Unique kısmi index vardır. ID'si henüz kaydedilmemiş eski hesaplar ilk yeniden bağlamada e-postayla eşlenir ve ID'leri yazılır; aynı e-posta farklı bir ID ile gelirse ayrı hesap sayılır.
+- **Durum ayrımı:** `auth` (OK / AUTH_REQUIRED) ile `storage` (ACTIVE / FULL / DRAINING / DISABLED) ayrı alanlardır. Gösterilen durum (HEALTHY, AUTH_REQUIRED, UNAVAILABLE, RATE_LIMITED, STORAGE_FULL, DRAINING, DISABLED) bunlardan ve `throttledUntil` / `unavailableUntil` zamanlarından `Describe` ile türetilir. Eski `status` alanı migration ile çevrilir; restore sonrası migration'lar yeniden çalışır.
+- **Hata sınıfları:**
+  - Yalnız `invalid_grant`, `invalid_client`, `unauthorized_client` ve token ucunun 400/401 yanıtları `ErrAuth` sayılır.
+  - Token ucunun 5xx yanıtları, ağ hataları ve timeout'lar `ErrUnavailable`'dır.
+  - Drive API 401 dönerse önce zorla token yenilenir; ancak yenileme de reddedilirse hesap AUTH_REQUIRED olur.
+  - Sahibe yalnız hata sınıfı (`lastError`) gösterilir, sağlayıcının ham mesajı gösterilmez.
+- **Bağlama akışı:** PKCE (S256), `access_type=offline`, `prompt=consent` kullanılır. Yeniden bağlamada `login_hint` verilir. State tek kullanımlıktır: hem tarayıcı çerezine hem de Mongo'daki 10 dakika TTL'li bir kayda (PKCE verifier, hedef hesap, owner) bağlıdır. Callback kimliği doğrular:
+  - Bilinen hesapsa mevcut kayda yeniden bağlanır, kopya oluşmaz.
+  - Hedefli yeniden bağlamada farklı bir hesap seçildiyse işlem reddedilir, yeni grant revoke edilir ve olay audit'e yazılır.
+- **Test:** `drive.FakeConnector` yalnız `PINAKES_FAKE_DRIVE=1` ile açılır. Sahte bir onay sayfası (herhangi bir e-posta seçilebilir), hesap başına bellek içi Drive ve "yetkiyi geri alma" simülasyonu sağlar. Böylece bağlama, iptal, yanlış hesap ve yeniden bağlama hem Go testlerinde hem Playwright'ta uçtan uca sınanır. Gerçek Google entegrasyonu ayrıca, Faz C'de test edilecek.

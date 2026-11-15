@@ -104,6 +104,9 @@ func Restore(ctx context.Context, st *store.Store, plain []byte, dataDir string)
 	if _, err := st.DB.Collection("drives").UpdateMany(ctx, bson.M{}, bson.M{"$set": bson.M{"reservedBytes": 0}}); err != nil {
 		return nil, err
 	}
+	if err := st.ReapplyMigrations(ctx); err != nil { // the bundle may predate them
+		return nil, err
+	}
 	return counts, st.EnsureKeyCheck(ctx, master.Check())
 }
 

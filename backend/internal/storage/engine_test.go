@@ -35,7 +35,7 @@ func newEnv(t *testing.T) *env {
 	if err != nil {
 		t.Fatal(err)
 	}
-	acc := &store.DriveAccount{ID: bson.NewObjectID(), Email: "test@example.com", Status: store.DriveActive}
+	acc := &store.DriveAccount{ID: bson.NewObjectID(), Email: "test@example.com"}
 	if err := st.CreateDrive(ctx, acc); err != nil {
 		t.Fatal(err)
 	}
@@ -299,7 +299,7 @@ func TestAbortDeleteAndGC(t *testing.T) {
 // addDrive registers another fake account with the given Google figures.
 func (v *env) addDrive(t *testing.T, email string, limit, usage int64) (bson.ObjectID, *drive.FakeDrive) {
 	t.Helper()
-	acc := &store.DriveAccount{ID: bson.NewObjectID(), Email: email, Status: store.DriveActive}
+	acc := &store.DriveAccount{ID: bson.NewObjectID(), Email: email}
 	if err := v.e.Store.CreateDrive(ctx, acc); err != nil {
 		t.Fatal(err)
 	}
@@ -314,7 +314,7 @@ func (v *env) addDrive(t *testing.T, email string, limit, usage int64) (bson.Obj
 // onlyPool removes the default unlimited account so placement sees just the added ones.
 func (v *env) onlyPool(t *testing.T) {
 	t.Helper()
-	if err := v.e.Store.SetDriveStatus(ctx, v.drive, store.DriveDisabled); err != nil {
+	if err := v.e.Store.SetDriveStorage(ctx, v.drive, store.StorageDisabled); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -356,8 +356,8 @@ func TestPlacementFollowsProjectedFillRatio(t *testing.T) {
 	}
 	for _, id := range []bson.ObjectID{small, big} {
 		d, _ := v.e.Store.Drive(ctx, id)
-		if d.Status != store.DriveFull || d.ReservedBytes != 0 {
-			t.Fatalf("%s: status=%s reserved=%d", d.Email, d.Status, d.ReservedBytes)
+		if d.Storage != store.StorageFull || d.ReservedBytes != 0 {
+			t.Fatalf("%s: storage=%s reserved=%d", d.Email, d.Storage, d.ReservedBytes)
 		}
 	}
 }
@@ -404,8 +404,8 @@ func TestFullDriveFallsThroughToAnother(t *testing.T) {
 	if err := v.e.PutChunk(ctx, v.owner.ID, u.ID, 0, bytes.NewReader(data), 2000, sum(data)); !errors.Is(err, drive.ErrQuotaExceeded) {
 		t.Fatalf("first attempt: %v", err)
 	}
-	if d, _ := v.e.Store.Drive(ctx, first); d.Status != store.DriveFull {
-		t.Fatalf("full account status = %s", d.Status)
+	if d, _ := v.e.Store.Drive(ctx, first); d.Storage != store.StorageFull {
+		t.Fatalf("full account storage = %s", d.Storage)
 	}
 	if err := v.e.PutChunk(ctx, v.owner.ID, u.ID, 0, bytes.NewReader(data), 2000, sum(data)); err != nil {
 		t.Fatalf("retry should land on the second account: %v", err)
@@ -463,5 +463,57 @@ func TestRangeDownloadMatchesOriginal(t *testing.T) {
 	}
 	if err := v.e.DownloadRange(ctx, f, &bytes.Buffer{}, size-1, 2); !errors.Is(err, ErrChunkSize) {
 		t.Fatalf("out-of-bounds range: %v", err)
+	}
+}
+
+func TestTransientAuthAndOutagesDoNotRequireReauthorization(t *testing.T) {
+	st := storetest.New(t)
+	master, _, _ := keys.LoadOrCreate(filepath.Join(t.TempDir(), "master.key"))
+	fc := drive.NewFakeConnector("/consent")
+	pool := &Pool{Store: st, Keys: master, Connector: fc}
+	tok, _ := fc.Exchange(ctx, "store@gmail.com", "")
+	acc := &store.DriveAccount{ID: bson.NewObjectID(), Email: "store@gmail.com", FolderID: "f"}
+	acc.Token = pool.SealToken(acc.ID, tok)
+	if err := st.CreateDrive(ctx, acc); err != nil {
+		t.Fatal(err)
+	}
+	owner, _ := st.CreateUser(ctx, "o", "", "h", store.RoleOwner, store.UnlimitedQuota)
+	e := &Engine{Store: st, Keys: master, Drives: pool}
+	put := func() error {
+		data := randomBytes(64)
+		u, _ := e.CreateUpload(ctx, owner.ID, nil, "x"+bson.NewObjectID().Hex(), 64)
+		return e.PutChunk(ctx, owner.ID, u.ID, 0, bytes.NewReader(data), 64, sum(data))
+	}
+
+	fd := fc.Drive("store@gmail.com")
+	fd.Fault = func(op drive.Op, _, _ string) error { // the access token went stale, the grant is fine
+		if op == drive.OpUpload {
+			return drive.ErrAuth
+		}
+		return nil
+	}
+	if err := put(); !errors.Is(err, drive.ErrAuth) {
+		t.Fatalf("stale token: %v", err)
+	}
+	if d, _ := st.Drive(ctx, acc.ID); d.Auth != store.AuthOK || d.LastError != "auth_transient" {
+		t.Fatalf("a refreshable token must not ask for reauthorization: auth=%s lastError=%s", d.Auth, d.LastError)
+	}
+
+	fd.Fault = func(drive.Op, string, string) error { return drive.ErrUnavailable } // network or Google outage
+	if err := put(); !errors.Is(err, drive.ErrUnavailable) {
+		t.Fatalf("outage: %v", err)
+	}
+	if d, _ := st.Drive(ctx, acc.ID); d.Auth != store.AuthOK || d.LastError != "unavailable" {
+		t.Fatalf("an outage must not ask for reauthorization: auth=%s lastError=%s", d.Auth, d.LastError)
+	}
+
+	fd.Fault = nil
+	fc.RevokeEmail("store@gmail.com") // Drive() fault was replaced above; revoke affects Refresh
+	fd.Fault = func(drive.Op, string, string) error { return drive.ErrAuth }
+	if err := put(); !errors.Is(err, drive.ErrAuth) {
+		t.Fatalf("revoked: %v", err)
+	}
+	if d, _ := st.Drive(ctx, acc.ID); d.Auth != store.AuthRequired {
+		t.Fatalf("a revoked grant must require reauthorization: auth=%s", d.Auth)
 	}
 }

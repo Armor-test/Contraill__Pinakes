@@ -18,7 +18,7 @@ export function Overview({ me }: { me: User }) {
   const quotaText = noLimit ? t('unlimited') : formatBytes(me.quotaBytes)
   const limited = (drives ?? []).filter((d) => d.quotaLimit > 0)
   const poolFree = limited.reduce((n, d) => n + Math.max(0, d.quotaLimit - d.quotaUsage), 0)
-  const active = (drives ?? []).filter((d) => d.status === 'ACTIVE').length
+  const active = (drives ?? []).filter((d) => d.status === 'HEALTHY').length
 
   return (
     <>

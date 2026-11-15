@@ -206,7 +206,7 @@ func TestSettingsDefaultClosed(t *testing.T) {
 func TestQuotaRefreshKeepsWritesGoogleHasNotCounted(t *testing.T) {
 	s := storetest.New(t)
 	const MiB, GiB = 1 << 20, 1 << 30
-	d := &store.DriveAccount{ID: bson.NewObjectID(), Email: "lag@example.com", Status: store.DriveActive}
+	d := &store.DriveAccount{ID: bson.NewObjectID(), Email: "lag@example.com"}
 	if err := s.CreateDrive(ctx, d); err != nil {
 		t.Fatal(err)
 	}
@@ -240,14 +240,14 @@ func TestQuotaRefreshKeepsWritesGoogleHasNotCounted(t *testing.T) {
 	// Close to the limit, pending writes count towards FULL: Google's 9 GiB
 	// alone would fit, 9 GiB + our 40 MiB does not.
 	_ = s.SetDriveQuota(ctx, d.ID, 9*GiB+store.DriveHeadroom+20*MiB, 9*GiB)
-	if g := get(); g.Status != store.DriveFull {
+	if g := get(); g.Storage != store.StorageFull {
 		t.Fatalf("pending writes ignored for FULL: %s", g.Status)
 	}
 	if _, err := s.DB.Collection("drives").UpdateByID(ctx, d.ID, bson.M{"$set": bson.M{"unaccountedSince": time.Now().Add(-25 * time.Hour)}}); err != nil {
 		t.Fatal(err)
 	}
 	_ = s.SetDriveQuota(ctx, d.ID, 15*GiB, 10*GiB)
-	if g := get(); g.UnaccountedBytes != 0 || !g.UnaccountedSince.IsZero() || g.Status != store.DriveActive {
+	if g := get(); g.UnaccountedBytes != 0 || !g.UnaccountedSince.IsZero() || g.Storage != store.StorageActive {
 		t.Fatalf("after trust window: unaccounted=%d since=%v status=%s", g.UnaccountedBytes, g.UnaccountedSince, g.Status)
 	}
 }
@@ -295,5 +295,30 @@ func TestOwnerQuotaMigration(t *testing.T) {
 	got, _ := reopened.UserByID(ctx, o.ID)
 	if got.QuotaBytes != store.UnlimitedQuota {
 		t.Fatalf("owner quota after migration = %d", got.QuotaBytes)
+	}
+}
+
+func TestDriveStateSplitMigration(t *testing.T) {
+	s := storetest.New(t)
+	for status, email := range map[string]string{"AUTH_REQUIRED": "a@x", "FULL": "f@x", "DISABLED": "d@x", "ACTIVE": "ok@x"} {
+		if _, err := s.DB.Collection("drives").InsertOne(ctx, bson.M{"_id": bson.NewObjectID(), "email": email, "status": status}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.ReapplyMigrations(ctx); err != nil { // what a restore of an old bundle does
+		t.Fatal(err)
+	}
+	want := map[string][2]string{"a@x": {"AUTH_REQUIRED", "ACTIVE"}, "f@x": {"OK", "FULL"}, "d@x": {"OK", "DISABLED"}, "ok@x": {"OK", "ACTIVE"}}
+	for email, w := range want {
+		d, err := s.DriveByEmail(ctx, email)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(d.Auth) != w[0] || string(d.Storage) != w[1] {
+			t.Fatalf("%s: auth=%s storage=%s", email, d.Auth, d.Storage)
+		}
+		if n, _ := s.DB.Collection("drives").CountDocuments(ctx, bson.M{"email": email, "status": bson.M{"$exists": true}}); n != 0 {
+			t.Fatalf("%s: old status field left behind", email)
+		}
 	}
 }

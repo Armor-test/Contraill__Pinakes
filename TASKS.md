@@ -28,9 +28,9 @@ Argon2id, session cookies, CSRF, login rate limit, per-user ownership, atomic qu
 - [x] Remove setup_token code, config, UI, docs, tests; docs/INITIAL_SETUP.md
 
 ### §5 Google account management and reauthorization
-- [ ] Separate auth state and storage state; status set Healthy/Refreshing/Auth Required/Temporarily Unavailable/Rate Limited/Storage Full/Draining/Disabled
-- [ ] Display name, stable Google ID, last API success, last token refresh, capacity figures
-- [ ] Reconnect with `login_hint`, identity verification, wrong-account rejection, no duplicates
+- [x] Separate auth state and storage state; derived status Healthy/Auth Required/Temporarily Unavailable/Rate Limited/Storage Full/Draining/Disabled (no separate "Refreshing": refreshes are synchronous and recorded as last refresh) → D-016
+- [x] Display name, stable Google ID, last API success, last token refresh, capacity figures
+- [x] Reconnect with `login_hint`, PKCE, identity verification, wrong-account rejection (grant revoked), no duplicates; docs/ACCOUNT_REAUTHORIZATION.md
 - [ ] Affected-files view; dashboard notifications
 
 ### §6 Credential vault
@@ -53,10 +53,12 @@ Argon2id, session cookies, CSRF, login rate limit, per-user ownership, atomic qu
 - [ ] Orphan detection, dry-run, grace period, Owner-confirmed cleanup
 
 ### §11 Security
-- [ ] PKCE; CSP; session list/revoke; container hardening; HTTPS via Tailscale Serve (documented)
+- [x] PKCE (S256) for Drive consent
+- [ ] CSP; session list/revoke; container hardening; HTTPS via Tailscale Serve (documented)
 
 ### §12 Drive reliability
-- [ ] `invalid_grant` vs transient errors; per-account and per-project rate limits; jittered backoff with retry budget; circuit breaker; timeouts; metrics
+- [x] `invalid_grant` vs transient errors; forced refresh before declaring AUTH_REQUIRED
+- [ ] Per-account and per-project rate limits; jittered backoff with retry budget; circuit breaker; timeouts; metrics
 
 ### §13 Owner unlimited logical quota
 - [x] Owner unlimited (still bounded by physical capacity); migration for existing owners

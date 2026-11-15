@@ -5,9 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
-	"net/url"
-	"strings"
 	"sync"
 
 	"golang.org/x/oauth2"
@@ -20,7 +19,7 @@ import (
 // Scope limits Pinakes to files it created itself.
 const Scope = gdrive.DriveFileScope
 
-func OAuthConfig(clientID, clientSecret, redirectURL string) *oauth2.Config {
+func oauthConfig(clientID, clientSecret, redirectURL string) *oauth2.Config {
 	return &oauth2.Config{
 		ClientID: clientID, ClientSecret: clientSecret, RedirectURL: redirectURL,
 		Scopes: []string{Scope}, Endpoint: google.Endpoint,
@@ -66,33 +65,6 @@ func (n *notifyingSource) Token() (*oauth2.Token, error) {
 		n.onRefresh(t)
 	}
 	return t, nil
-}
-
-// AccountEmail identifies the Google account behind a fresh token.
-func AccountEmail(ctx context.Context, cfg *oauth2.Config, tok *oauth2.Token) (string, error) {
-	svc, err := gdrive.NewService(ctx, option.WithTokenSource(cfg.TokenSource(ctx, tok)))
-	if err != nil {
-		return "", err
-	}
-	about, err := svc.About.Get().Fields("user(emailAddress)").Context(ctx).Do()
-	if err != nil {
-		return "", mapErr(err)
-	}
-	return about.User.EmailAddress, nil
-}
-
-// CreateFolder creates the account's Pinakes folder that holds all chunk objects.
-func CreateFolder(ctx context.Context, cfg *oauth2.Config, tok *oauth2.Token) (string, error) {
-	svc, err := gdrive.NewService(ctx, option.WithTokenSource(cfg.TokenSource(ctx, tok)))
-	if err != nil {
-		return "", err
-	}
-	f, err := svc.Files.Create(&gdrive.File{Name: "Pinakes", MimeType: "application/vnd.google-apps.folder"}).
-		Fields("id").Context(ctx).Do()
-	if err != nil {
-		return "", mapErr(err)
-	}
-	return f.Id, nil
 }
 
 // FolderID is where this account keeps Pinakes objects.
@@ -148,33 +120,31 @@ func (g *Google) Quota(ctx context.Context) (Quota, error) {
 	return Quota{Limit: about.StorageQuota.Limit, Usage: about.StorageQuota.Usage}, nil
 }
 
-// Revoke invalidates the refresh token at Google (used when disconnecting).
-func Revoke(ctx context.Context, tok *oauth2.Token) error {
-	t := tok.RefreshToken
-	if t == "" {
-		t = tok.AccessToken
-	}
-	req, _ := http.NewRequestWithContext(ctx, "POST", "https://oauth2.googleapis.com/revoke",
-		strings.NewReader(url.Values{"token": {t}}.Encode()))
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	res, err := http.DefaultClient.Do(req)
-	if err != nil {
-		return err
-	}
-	res.Body.Close()
-	if res.StatusCode != http.StatusOK && res.StatusCode != http.StatusBadRequest { // 400: already revoked/expired
-		return fmt.Errorf("drive: revoke returned %s", res.Status)
-	}
-	return nil
-}
-
+// mapErr turns provider errors into the package's classes. Only a rejected
+// grant (invalid_grant and friends) means the Owner must reauthorize; token
+// endpoint 5xx, network failures and timeouts are transient.
 func mapErr(err error) error {
 	if err == nil {
 		return nil
 	}
+	for _, known := range []error{ErrAuth, ErrUnavailable, ErrRateLimited, ErrQuotaExceeded, ErrNotFound} {
+		if errors.Is(err, known) {
+			return err
+		}
+	}
 	var re *oauth2.RetrieveError
 	if errors.As(err, &re) {
-		return fmt.Errorf("%w: %v", ErrAuth, err)
+		switch {
+		case re.ErrorCode == "invalid_grant" || re.ErrorCode == "unauthorized_client" || re.ErrorCode == "invalid_client":
+			return fmt.Errorf("%w: token rejected (%s)", ErrAuth, re.ErrorCode)
+		case re.Response != nil && re.Response.StatusCode == 429:
+			return fmt.Errorf("%w: token endpoint", ErrRateLimited)
+		case re.Response != nil && re.Response.StatusCode >= 500:
+			return fmt.Errorf("%w: token endpoint returned %d", ErrUnavailable, re.Response.StatusCode)
+		case re.Response != nil && (re.Response.StatusCode == 400 || re.Response.StatusCode == 401):
+			return fmt.Errorf("%w: token rejected (%d)", ErrAuth, re.Response.StatusCode)
+		}
+		return fmt.Errorf("%w: token endpoint", ErrUnavailable)
 	}
 	var ge *googleapi.Error
 	if errors.As(err, &ge) {
@@ -191,7 +161,14 @@ func mapErr(err error) error {
 			return fmt.Errorf("%w: %v", ErrQuotaExceeded, err)
 		case ge.Code == 429 || reason == "userRateLimitExceeded" || reason == "rateLimitExceeded" || reason == "quotaExceeded":
 			return fmt.Errorf("%w: %v", ErrRateLimited, err)
+		case ge.Code >= 500:
+			return fmt.Errorf("%w: %v", ErrUnavailable, err)
 		}
+		return err
+	}
+	var ne net.Error
+	if errors.As(err, &ne) || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, io.ErrUnexpectedEOF) {
+		return fmt.Errorf("%w: %v", ErrUnavailable, err)
 	}
 	return err
 }

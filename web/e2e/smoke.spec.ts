@@ -1,4 +1,7 @@
-import { expect, test } from '@playwright/test'
+import { expect, test, type Page } from '@playwright/test'
+
+// The second test signs in as the owner the first one registers.
+test.describe.configure({ mode: 'serial' })
 
 // Runs against a stack started with PINAKES_FAKE_DRIVE=1 (in-memory Drive).
 test('backend is healthy', async ({ request }) => {
@@ -78,4 +81,52 @@ test('first registration, upload, download, share with password and limit, langu
   await page.getByRole('button', { name: 'Sign in' }).click()
   await nav('Files').click()
   await expect(page.getByRole('button', { name: 'Documents', exact: true })).toBeVisible()
+})
+
+async function signIn(page: Page) {
+  await page.goto('/')
+  await page.getByLabel('Username or email').fill('owner@example.com')
+  await page.getByLabel('Password').fill('e2e owner password')
+  await page.getByRole('button', { name: 'Sign in' }).click()
+  await expect(page.getByRole('link', { name: 'Storage pool', exact: true })).toBeVisible()
+}
+
+// Simulated Google consent (test stack): connect, revoke, wrong account, reconnect.
+test('drive connect, revoked grant, wrong-account refusal and reconnect', async ({ page }) => {
+  const email = 'pinakes.e2e@gmail.com'
+  await signIn(page)
+  await page.getByRole('link', { name: 'Storage pool', exact: true }).click()
+
+  await page.getByRole('button', { name: 'Connect Google Drive' }).click()
+  await expect(page.getByRole('heading', { name: 'Simulated Google consent' })).toBeVisible()
+  await page.getByLabel('Google account').fill(email)
+  await page.getByRole('button', { name: 'Allow' }).click()
+  await expect(page.getByText('Drive connected.')).toBeVisible()
+  const card = page.locator('article.drive', { hasText: email })
+  await expect(card.getByText('healthy')).toBeVisible()
+
+  // Route new chunks to the connected account only, then revoke its grant at "Google".
+  await page.locator('article.drive', { hasText: 'fake-drive@pinakes.invalid' }).getByRole('button', { name: 'Pause uploads' }).click()
+  expect((await page.request.post('/api/v1/dev/fake-google/revoke', { data: { email } })).status()).toBe(204)
+  await page.getByRole('link', { name: 'Files', exact: true }).click()
+  await page.locator('input[type=file]').setInputFiles({ name: 'probe.txt', mimeType: 'text/plain', buffer: Buffer.from('probe') })
+  await expect(page.getByText(/Failed:/)).toBeVisible({ timeout: 30_000 })
+
+  await page.getByRole('link', { name: 'Storage pool', exact: true }).click()
+  await expect(card.getByText('sign-in required')).toBeVisible()
+
+  // Reconnect, but sign in with the wrong Google account: refused.
+  await card.getByRole('button', { name: 'Reconnect' }).click()
+  await expect(page.getByLabel('Google account')).toHaveValue(email) // login_hint
+  await page.getByLabel('Google account').fill('someone.else@gmail.com')
+  await page.getByRole('button', { name: 'Allow' }).click()
+  await expect(page.getByRole('alert').filter({ hasText: 'Reconnect refused' })).toBeVisible()
+  await expect(card.getByText('sign-in required')).toBeVisible()
+
+  // The right account: same entry, healthy again.
+  await card.getByRole('button', { name: 'Reconnect' }).click()
+  await page.getByRole('button', { name: 'Allow' }).click()
+  await expect(page.getByText('Drive reconnected.')).toBeVisible()
+  await expect(card.getByText('healthy')).toBeVisible()
+  await expect(page.locator('article.drive', { hasText: email })).toHaveCount(1)
 })

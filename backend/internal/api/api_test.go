@@ -38,7 +38,7 @@ func newEnv(t *testing.T) *env {
 	if err != nil {
 		t.Fatal(err)
 	}
-	acc := &store.DriveAccount{ID: bson.NewObjectID(), Email: "fake@example.com", Status: store.DriveActive}
+	acc := &store.DriveAccount{ID: bson.NewObjectID(), Email: "fake@example.com"}
 	if err := st.CreateDrive(context.Background(), acc); err != nil {
 		t.Fatal(err)
 	}

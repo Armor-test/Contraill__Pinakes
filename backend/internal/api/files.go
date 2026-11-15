@@ -26,7 +26,7 @@ func (s *Server) listFiles(w http.ResponseWriter, r *http.Request, u *store.User
 	}
 	readable := map[bson.ObjectID]bool{}
 	for _, d := range drives {
-		readable[d.ID] = d.Status != store.DriveAuthRequired
+		readable[d.ID] = d.Readable()
 	}
 	// Files with a chunk on an unreadable account stay listed, marked unavailable.
 	for i := range entries {

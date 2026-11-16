@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"sync"
+	"time"
 
 	"golang.org/x/oauth2"
 	"golang.org/x/oauth2/google"
@@ -38,8 +39,16 @@ var _ Provider = (*Google)(nil)
 // NewGoogle builds a client whose token refreshes are reported to onRefresh so
 // the caller can persist them (encrypted).
 func NewGoogle(ctx context.Context, cfg *oauth2.Config, tok *oauth2.Token, folderID string, onRefresh func(*oauth2.Token)) (*Google, error) {
-	ts := oauth2.ReuseTokenSource(tok, &notifyingSource{base: cfg.TokenSource(context.Background(), tok), last: tok.AccessToken, onRefresh: onRefresh})
-	svc, err := gdrive.NewService(ctx, option.WithTokenSource(ts))
+	// Bounded connection setup and response headers: a hung Google endpoint
+	// must not block a worker forever. Bodies stream under the caller's context.
+	base := &http.Client{Transport: &http.Transport{
+		Proxy: http.ProxyFromEnvironment, ForceAttemptHTTP2: true, MaxIdleConnsPerHost: 8,
+		TLSHandshakeTimeout: 15 * time.Second, ResponseHeaderTimeout: 90 * time.Second, IdleConnTimeout: 90 * time.Second,
+		DialContext: (&net.Dialer{Timeout: 15 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
+	}}
+	hctx := context.WithValue(context.Background(), oauth2.HTTPClient, base)
+	ts := oauth2.ReuseTokenSource(tok, &notifyingSource{base: cfg.TokenSource(hctx, tok), last: tok.AccessToken, onRefresh: onRefresh})
+	svc, err := gdrive.NewService(ctx, option.WithHTTPClient(oauth2.NewClient(hctx, ts)))
 	if err != nil {
 		return nil, err
 	}

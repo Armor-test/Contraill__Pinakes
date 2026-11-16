@@ -518,6 +518,27 @@ paths:
                 type: array
                 items: { $ref: "#/components/schemas/AuditEvent" }
 
+  /api/v1/admin/metrics:
+    get:
+      operationId: driveMetrics
+      summary: Drive API usage since start (calls, errors by class, retries, quota units, bytes) and today's egress (Owner)
+      responses:
+        "200":
+          description: Metrics snapshot
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  since: { type: string, format: date-time }
+                  total: { $ref: "#/components/schemas/OpMetrics" }
+                  drives:
+                    type: object
+                    additionalProperties: { $ref: "#/components/schemas/OpMetrics" }
+                  egressToday: { type: integer, format: int64 }
+                  egressDailyLimit: { type: integer, format: int64, description: Negative means no cap }
+                  limits: { type: object }
+
   /api/v1/shares:
     get:
       operationId: listShares
@@ -743,6 +764,17 @@ components:
         cipher: { type: string, enum: [aes-256-gcm] }
         nonce: { type: string, format: byte }
         data: { type: string, format: byte }
+    OpMetrics:
+      type: object
+      properties:
+        calls: { type: integer }
+        errors: { type: integer }
+        errorsByClass: { type: object, additionalProperties: { type: integer } }
+        retries: { type: integer }
+        quotaUnits: { type: integer }
+        bytesDownloaded: { type: integer, format: int64 }
+        bytesUploaded: { type: integer, format: int64 }
+        maxLatencyMs: { type: integer }
     DriveCredentials:
       type: object
       properties:

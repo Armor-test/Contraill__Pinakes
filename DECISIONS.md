@@ -195,3 +195,17 @@ D-006'daki setup token tamamen kaldırıldı: kod, yapılandırma, arayüz, belg
   - Bilinen hesapsa mevcut kayda yeniden bağlanır, kopya oluşmaz.
   - Hedefli yeniden bağlamada farklı bir hesap seçildiyse işlem reddedilir, yeni grant revoke edilir ve olay audit'e yazılır.
 - **Test:** `drive.FakeConnector` yalnız `PINAKES_FAKE_DRIVE=1` ile açılır. Sahte bir onay sayfası (herhangi bir e-posta seçilebilir), hesap başına bellek içi Drive ve "yetkiyi geri alma" simülasyonu sağlar. Böylece bağlama, iptal, yanlış hesap ve yeniden bağlama hem Go testlerinde hem Playwright'ta uçtan uca sınanır. Gerçek Google entegrasyonu ayrıca, Faz C'de test edilecek.
+
+## D-017 — Drive API dayanıklılığı, kotalar ve egress (2026-11-16)
+
+- **Kaynak:** Google'ın Drive API usage limits sayfası (Kasım 2026'da kontrol edildi). 1 Mayıs 2026'dan sonra açılan projeler quota unit ile ölçülür: proje başına dakikada 1.000.000, kullanıcı başına dakikada 325.000; indirme 200, yazma/silme 50, listeleme 100, okuma 5 birim; proje başına günde 400 milyon birim ve 1 TB egress. Faturalama 2026 içinde, en az 90 gün önceden duyurularak başlayacak.
+- **Guard katmanı** (`storage/guard.go`): engine'in her Drive çağrısı şunlardan geçer:
+  - Hesap ve proje token bucket'ları, Google sınırlarının yarısıyla, birim maliyetine göre.
+  - Hesap başına en fazla 4 eşzamanlı indirme.
+  - Google'ın önerdiği kesik üstel geri çekilme (2ⁿ s + 0–1 s jitter, tavan 32 s), 45 saniyelik bir bütçe içinde. Yalnız idempotent çağrılar (indirme açılışı, silme, kota) ve yalnız geçici hatalar ile rate limit yeniden denenir. Akan upload gövdesi yeniden denenmez; istemci chunk'ı tekrar gönderir.
+  - Ardışık 5 geçici hatada circuit breaker 60 saniye açılır (`unavailableUntil`, durum UNAVAILABLE) ve yeni yerleşim o hesabı atlar. İlk başarı devreyi kapatır.
+  - Metrikler: çağrı, sınıfa göre hata, yeniden deneme, quota unit ve bayt sayıları, `/api/v1/admin/metrics`.
+- GC ve kota yenileme `WithoutRetries` ile çalışır; zaten periyodiktirler, bir worker'ı yeniden deneme bütçesi boyunca tutmazlar.
+- **Günlük egress:** sayaç Mongo'dadır (`usage`, TTL 8 gün), bu yüzden yeniden başlatmayla sıfırlanmaz. Varsayılan tavan 900 GiB/UTC günüdür; aşılırsa indirmeler `503 egress_limit` alır.
+- **Zaman aşımları:** Google HTTP istemcisinde dial 15 s, TLS 15 s, yanıt başlığı 90 s. Gövde akışları çağıranın context'ine bağlıdır, böylece istemci bağlantıyı kestiğinde akış da iptal olur.
+- **Politika:** hesap döndürme veya sınırları aşmaya yönelik trafik dağıtımı yapılmaz. Cloud projesine faturalama hesabı bağlanmaması önerilir.

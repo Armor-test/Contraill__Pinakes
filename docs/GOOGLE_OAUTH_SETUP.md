@@ -83,3 +83,28 @@ Existing tokens, files and keys keep working, because Google refresh tokens are 
 ## Revoking access
 
 **Storage pool → Disconnect** (available once an account holds no Pinakes data) deletes the empty `Pinakes` folder and revokes the token at Google. You can also remove access at any time from <https://myaccount.google.com/connections>. Pinakes then marks the Drive *sign-in required* until it is reconnected.
+
+## API quotas and costs
+
+Google changed how Drive API usage is counted on **1 May 2026**. Projects created from that date (any project you create for Pinakes now) are measured in **quota units** instead of requests. These are the figures from [Google's Drive API usage limits](https://developers.google.com/workspace/drive/api/guides/limits), checked in November 2026:
+
+| Limit | Value |
+|---|---|
+| Per project per minute | 1,000,000 units |
+| Per user per project per minute | 325,000 units |
+| Cost per call | download (`alt=media`) 200, upload/delete 50, list 100, read (e.g. `about.get`) 5 |
+| Per project per day | 400,000,000 units and **1 TB of egress** before charges apply |
+| Per Google account per day | 750 GB of uploads |
+
+Google says standard use is free and that charges for usage above the daily thresholds will start "later in 2026", announced at least 90 days in advance.
+
+Pinakes stays well below these limits:
+
+- Calls are rate limited to half of Google's per-minute figures, both per account and for the project.
+- Downloads stop for the rest of the UTC day once **900 GiB** have been downloaded from Google (`PINAKES_DAILY_EGRESS_BYTES`; `-1` disables the cap, which you should only do after reading Google's current pricing). Uploads do not count as egress.
+- Each 64 MiB chunk costs one download (200 units) when read in full. A ranged read, such as seeking in a video, costs two: the chunk header and the requested segments.
+- **Storage → Google API usage** shows today's egress against the cap, along with call, error, retry and quota-unit counts.
+
+**Recommendation:** don't attach a billing account to the Pinakes Google Cloud project. Without one, Google can't charge you; at worst, requests are refused until the next day.
+
+Pinakes uses each account only for the encrypted data you store there. It does not rotate accounts or spread traffic to get around Google's limits. Each storage account is a normal account that you own and that holds its share of your data.

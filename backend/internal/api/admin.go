@@ -116,3 +116,9 @@ func (s *Server) resetUserPassword(w http.ResponseWriter, r *http.Request, owner
 	s.audit(r, owner.Username, "password.reset", target.Username, "")
 	writeJSON(w, http.StatusOK, map[string]string{"temporaryPassword": temp})
 }
+
+// metrics reports Drive API use (calls, errors by class, retries, quota
+// units, bytes) since start, and today's egress against its cap.
+func (s *Server) metrics(w http.ResponseWriter, r *http.Request, _ *store.User) {
+	writeJSON(w, http.StatusOK, s.Engine.Metrics(r.Context()))
+}

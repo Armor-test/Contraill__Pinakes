@@ -74,6 +74,7 @@ func (s *Server) Routes() map[string]http.HandlerFunc {
 		"POST /api/v1/admin/recovery-export":    s.ownerOnly(s.recoveryExport),
 		"PATCH /api/v1/admin/drives/{driveId}":  s.ownerOnly(s.updateDrive),
 		"GET /api/v1/admin/audit":               s.ownerOnly(s.listAudit),
+		"GET /api/v1/admin/metrics":             s.ownerOnly(s.metrics),
 
 		"PUT /api/v1/admin/drives/{driveId}/credentials":         s.ownerOnly(s.saveCredentials),
 		"POST /api/v1/admin/drives/{driveId}/credentials/reveal": s.ownerOnly(s.revealCredentials),
@@ -171,6 +172,8 @@ func fail(w http.ResponseWriter, r *http.Request, err error) {
 		writeError(w, http.StatusConflict, "upload_incomplete")
 	case errors.Is(err, store.ErrDriveInUse):
 		writeError(w, http.StatusConflict, "drive_in_use")
+	case errors.Is(err, storage.ErrEgressLimit):
+		writeError(w, http.StatusServiceUnavailable, "egress_limit")
 	case errors.Is(err, storage.ErrNoDrive):
 		writeError(w, http.StatusServiceUnavailable, "no_drive")
 	case errors.Is(err, drive.ErrQuotaExceeded):

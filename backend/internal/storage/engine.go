@@ -47,6 +47,9 @@ type Engine struct {
 	Drives Providers
 	// PerDriveUploads caps concurrent chunk uploads per account (default 2).
 	PerDriveUploads int
+	// Limits bounds Drive API use (quota units, egress, retries, breaker).
+	Limits Limits
+	guard  guards
 
 	mu        sync.Mutex
 	slots     map[bson.ObjectID]chan struct{}
@@ -107,7 +110,7 @@ func (e *Engine) place(ctx context.Context, encSize int64) (bson.ObjectID, drive
 			ok, err := e.Store.ReserveOnDrive(ctx, c.ID, encSize, now)
 			if err == nil && ok {
 				var prov drive.Provider
-				if prov, err = e.Drives.Get(ctx, c.ID); err == nil {
+				if prov, err = e.provider(ctx, c.ID); err == nil {
 					id := c.ID
 					return id, prov, func(stored bool) {
 						_ = e.Store.ReleaseOnDrive(context.WithoutCancel(ctx), id, encSize, stored)
@@ -198,6 +201,7 @@ func (e *Engine) noteResult(ctx context.Context, id bson.ObjectID, err error) {
 
 // RefreshQuotas reads usage from Google for every usable account.
 func (e *Engine) RefreshQuotas(ctx context.Context) {
+	ctx = WithoutRetries(ctx) // runs again in a few minutes anyway
 	accs, err := e.Store.ListDrives(ctx)
 	if err != nil {
 		return
@@ -213,7 +217,7 @@ func (e *Engine) RefreshQuotas(ctx context.Context) {
 }
 
 func (e *Engine) RefreshQuota(ctx context.Context, id bson.ObjectID) error {
-	prov, err := e.Drives.Get(ctx, id)
+	prov, err := e.provider(ctx, id)
 	if err != nil {
 		return err
 	}
@@ -397,7 +401,7 @@ func (e *Engine) DownloadRange(ctx context.Context, f *store.Entry, w io.Writer,
 		if lo >= hi {
 			continue
 		}
-		prov, err := e.Drives.Get(ctx, c.DriveID)
+		prov, err := e.provider(ctx, c.DriveID)
 		if err == nil {
 			if lo == start && hi == start+c.Size {
 				err = e.wholeChunk(ctx, prov, c, dek, f.ID, w)
@@ -454,6 +458,7 @@ func (e *Engine) partialChunk(ctx context.Context, prov drive.Provider, c store.
 // Collect aborts expired uploads and deletes queued Drive objects. Every step
 // is idempotent, so a crash at any point is repaired by the next run.
 func (e *Engine) Collect(ctx context.Context) error {
+	ctx = WithoutRetries(ctx) // a failed deletion is retried by the next run
 	expired, err := e.Store.ExpiredUploads(ctx, time.Now())
 	if err != nil {
 		return err
@@ -470,7 +475,7 @@ func (e *Engine) Collect(ctx context.Context) error {
 		}
 		progressed := false
 		for _, g := range batch {
-			prov, err := e.Drives.Get(ctx, g.DriveID)
+			prov, err := e.provider(ctx, g.DriveID)
 			if errors.Is(err, store.ErrNotFound) { // account removed; nothing left to delete
 				err = e.Store.GarbageDone(ctx, g)
 				progressed = progressed || err == nil

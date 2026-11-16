@@ -260,7 +260,7 @@ func run() error {
 	default:
 		slog.Warn("PINAKES_GOOGLE_CLIENT_ID/SECRET not set: Drive accounts cannot be connected")
 	}
-	a.Engine = &storage.Engine{Store: st, Keys: master, Drives: drives}
+	a.Engine = &storage.Engine{Store: st, Keys: master, Drives: drives, Limits: storage.Limits{DailyEgressBytes: cfg.DailyEgressBytes}}
 	go a.Engine.RunGC(ctx, 5*time.Minute)
 
 	srv := &http.Server{

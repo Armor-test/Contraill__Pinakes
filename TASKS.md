@@ -58,7 +58,7 @@ Argon2id, session cookies, CSRF, login rate limit, per-user ownership, atomic qu
 
 ### §12 Drive reliability
 - [x] `invalid_grant` vs transient errors; forced refresh before declaring AUTH_REQUIRED
-- [ ] Per-account and per-project rate limits; jittered backoff with retry budget; circuit breaker; timeouts; metrics
+- [x] Per-account and per-project quota-unit rate limits; jittered backoff with retry budget; circuit breaker; HTTP timeouts; metrics; daily egress cap → D-017
 
 ### §13 Owner unlimited logical quota
 - [x] Owner unlimited (still bounded by physical capacity); migration for existing owners

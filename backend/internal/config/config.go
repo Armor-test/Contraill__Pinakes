@@ -33,6 +33,10 @@ type Config struct {
 
 	GoogleID     string
 	GoogleSecret string
+
+	// DailyEgressBytes caps bytes downloaded from Google per UTC day (default
+	// 900 GiB, below Google's 1 TB/day/project billing threshold; -1 disables).
+	DailyEgressBytes int64
 }
 
 // FromEnv reads the configuration; only malformed values are errors.
@@ -58,6 +62,7 @@ func FromEnv() (Config, error) {
 		ShareBaseURL:     strings.TrimSuffix(os.Getenv("PINAKES_SHARE_BASE_URL"), "/"),
 		GoogleID:         os.Getenv("PINAKES_GOOGLE_CLIENT_ID"),
 		GoogleSecret:     os.Getenv("PINAKES_GOOGLE_CLIENT_SECRET"),
+		DailyEgressBytes: envInt("PINAKES_DAILY_EGRESS_BYTES", 0),
 	}, nil
 }
 

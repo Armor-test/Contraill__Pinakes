@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { api, errorText, formatBytes, type DriveAccount } from '../api'
 import { useI18n, type Key } from '../i18n'
-import { Bar, Cells, Icon, toneFor } from '../ui'
+import { Bar, Cells, Icon, Stat, toneFor } from '../ui'
 
 const statusTone = {
   HEALTHY: 'ok',
@@ -170,6 +170,39 @@ function DriveCard({ d, onChange, onError }: { d: DriveAccount; onChange: () => 
   )
 }
 
+type Usage = {
+  since: string
+  total: { calls: number; errors: number; retries: number; quotaUnits: number; bytesDownloaded: number; bytesUploaded: number }
+  egressToday: number
+  egressDailyLimit: number
+}
+
+/** Google API use: today's download volume against its cap, and call counts since start. */
+function UsageCard() {
+  const { t } = useI18n()
+  const [u, setU] = useState<Usage | null>(null)
+  useEffect(() => {
+    api<Usage>('GET', '/admin/metrics').then(setU, () => setU(null))
+  }, [])
+  if (!u) return null
+  const capped = u.egressDailyLimit > 0
+  const pct = capped ? (u.egressToday / u.egressDailyLimit) * 100 : 0
+  return (
+    <section className="card">
+      <div className="card-head">
+        <h2>{t('pool.usage')}</h2>
+        <span className="sub">{t('pool.usageSince', { since: new Date(u.since).toLocaleString() })}</span>
+      </div>
+      <div className="stats">
+        <Stat label={t('pool.egress')} value={formatBytes(u.egressToday)} sub={capped ? t('stat.of', { total: formatBytes(u.egressDailyLimit) }) : t('unlimited')} tone={toneFor(pct) ?? 'ok'} />
+        <Stat label={t('pool.calls')} value={u.total.calls} sub={t('pool.errorsRetries', { errors: String(u.total.errors), retries: String(u.total.retries) })} tone={u.total.errors ? 'warn' : 'ok'} />
+        <Stat label={t('pool.units')} value={u.total.quotaUnits.toLocaleString()} />
+        <Stat label={t('pool.transfer')} value={formatBytes(u.total.bytesUploaded)} sub={t('pool.down', { n: formatBytes(u.total.bytesDownloaded) })} />
+      </div>
+    </section>
+  )
+}
+
 export function Pool() {
   const { t } = useI18n()
   const [drives, setDrives] = useState<DriveAccount[] | null>(null)
@@ -213,6 +246,7 @@ export function Pool() {
       {needsTunnel && <p className="notice">{t('pool.localhost')}</p>}
       {error && <p role="alert">{error}</p>}
       {drives && drives.length === 0 && <div className="card empty">{t('pool.empty')}</div>}
+      {drives && drives.length > 0 && <UsageCard />}
       {drives && drives.length > 0 && (
         <section className="card">
           <div className="drives">

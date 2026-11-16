@@ -74,6 +74,7 @@ func (s *Store) ensureIndexes(ctx context.Context) error {
 				SetPartialFilterExpression(bson.M{"googleId": bson.M{"$type": "string"}})},
 		},
 		"oauth_states": {{Keys: bson.D{{Key: "expiresAt", Value: 1}}, Options: options.Index().SetExpireAfterSeconds(0)}},
+		"usage":        {{Keys: bson.D{{Key: "expireAt", Value: 1}}, Options: options.Index().SetExpireAfterSeconds(0)}},
 		"uploads":      {{Keys: bson.D{{Key: "expiresAt", Value: 1}}}, {Keys: bson.D{{Key: "ownerId", Value: 1}}}},
 		"garbage":      {{Keys: bson.D{{Key: "queuedAt", Value: 1}}}},
 		"shares": {

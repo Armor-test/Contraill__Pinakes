@@ -104,6 +104,30 @@ function Vault({ d, onChange }: { d: DriveAccount; onChange: () => void }) {
   )
 }
 
+type Affected = { total: number; uploadsInProgress: number; files: { id: string; name: string; size: number; owner: string }[] }
+
+/** Which files a disconnected or failing account affects. */
+function AffectedFiles({ driveId, objects }: { driveId: string; objects: number }) {
+  const { t } = useI18n()
+  const [data, setData] = useState<Affected | null>(null)
+  if (objects === 0) return null
+  return (
+    <details onToggle={(e) => (e.currentTarget as HTMLDetailsElement).open && !data && api<Affected>('GET', `/admin/drives/${driveId}/files`).then(setData)}>
+      <summary className="link">{t('pool.affected')}</summary>
+      {data && (
+        <div className="affected">
+          <p className="muted">{t('pool.affectedTotal', { n: String(data.total), u: String(data.uploadsInProgress) })}</p>
+          <ul>
+            {data.files.map((f) => (
+              <li key={f.id}><span className="name">{f.name}</span> <span className="mono muted">{f.owner} · {formatBytes(f.size)}</span></li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </details>
+  )
+}
+
 function DriveCard({ d, onChange, onError }: { d: DriveAccount; onChange: () => void; onError: (s: string) => void }) {
   const { t, lang } = useI18n()
   const fmt = new Intl.DateTimeFormat(lang, { dateStyle: 'short', timeStyle: 'short' })
@@ -145,6 +169,7 @@ function DriveCard({ d, onChange, onError }: { d: DriveAccount; onChange: () => 
         {d.lastError && (<><dt>{t('pool.lastError')}</dt><dd className="mono">{t(`drivErr.${d.lastError}` as Key)} · {when(d.lastErrorAt)}</dd></>)}
       </dl>
       {d.status === 'AUTH_REQUIRED' && <p className="notice" role="alert">{t('pool.authHelp')}</p>}
+      <AffectedFiles driveId={d.id} objects={d.objects} />
       <div className="drive-actions">
         <Vault d={d} onChange={onChange} />
         <div className="drive-actions push">

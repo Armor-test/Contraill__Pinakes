@@ -180,3 +180,42 @@ func TestOAuthStateIsSingleUseAndBoundToBrowser(t *testing.T) {
 	}
 	consent(t, owner, "", "a@gmail.com") // a fresh flow works
 }
+
+func TestNotificationsAndAffectedFiles(t *testing.T) {
+	e, fc := newOAuthEnv(t)
+	owner := e.owner()
+	alice, _ := e.user(owner, "alice")
+	consent(t, owner, "", "store@gmail.com")
+	uploadSmall(t, alice, "alice-report.pdf", []byte("hello"))
+	ds := drives(t, owner)
+
+	var items []map[string]any
+	_, b := owner.raw("GET", "/api/v1/admin/notifications", nil, nil)
+	_ = json.Unmarshal(b, &items)
+	if len(items) != 0 {
+		t.Fatalf("healthy pool should be quiet: %s", b)
+	}
+	alice.must(403, "GET", "/api/v1/admin/notifications", nil)
+
+	fc.RevokeEmail("store@gmail.com")
+	up := alice.must(201, "POST", "/api/v1/uploads", map[string]any{"name": "n.txt", "size": 3})
+	alice.raw("PUT", "/api/v1/uploads/"+up["id"].(string)+"/chunks/0", []byte("abc"), map[string]string{"X-Chunk-SHA256": sha([]byte("abc"))})
+	alice.raw("PUT", "/api/v1/uploads/"+up["id"].(string)+"/chunks/0", []byte("abc"), map[string]string{"X-Chunk-SHA256": sha([]byte("abc"))})
+
+	_, b = owner.raw("GET", "/api/v1/admin/notifications", nil, nil)
+	items = nil
+	_ = json.Unmarshal(b, &items)
+	kinds := map[string]map[string]any{}
+	for _, it := range items {
+		kinds[it["kind"].(string)] = it
+	}
+	if kinds["reauth"] == nil || kinds["reauth"]["subject"] != "store@gmail.com" || kinds["pool_blocked"] == nil || kinds["upload_blocked"] == nil {
+		t.Fatalf("notifications: %s", b)
+	}
+	owner.must(204, "POST", "/api/v1/admin/notifications/"+kinds["upload_blocked"]["id"].(string)+"/dismiss", nil)
+
+	code, b := owner.raw("GET", "/api/v1/admin/drives/"+ds[0].ID.Hex()+"/files", nil, nil)
+	if code != 200 || !strings.Contains(string(b), `"alice-report.pdf"`) || !strings.Contains(string(b), `"owner":"alice"`) || !strings.Contains(string(b), `"total":1`) {
+		t.Fatalf("affected files: %d %s", code, b)
+	}
+}

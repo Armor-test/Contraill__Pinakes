@@ -67,7 +67,9 @@ func (s *Store) ensureIndexes(ctx context.Context) error {
 		"entries": {
 			{Keys: bson.D{{Key: "ownerId", Value: 1}, {Key: "parentId", Value: 1}, {Key: "name", Value: 1}},
 				Options: options.Index().SetUnique(true)},
+			{Keys: bson.D{{Key: "manifest.chunks.driveId", Value: 1}}}, // affected files, drain, reconcile
 		},
+		"notices": {{Keys: bson.D{{Key: "kind", Value: 1}, {Key: "subject", Value: 1}, {Key: "dismissed", Value: 1}}}},
 		"drives": {
 			{Keys: bson.D{{Key: "email", Value: 1}}, Options: options.Index().SetUnique(true)},
 			{Keys: bson.D{{Key: "googleId", Value: 1}}, Options: options.Index().SetName("google_id_unique").SetUnique(true).

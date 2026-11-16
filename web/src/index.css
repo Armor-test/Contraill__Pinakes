@@ -196,3 +196,14 @@ label.check { display: inline-flex; align-items: center; gap: 8px; cursor: point
 .facts { display: grid; grid-template-columns: auto 1fr; gap: 2px 12px; margin: 0; font-size: 12px; }
 .facts dt { color: var(--faint); }
 .facts dd { margin: 0; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.notif { position: relative; }
+.notif .badge { position: absolute; top: -2px; right: -4px; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px; background: var(--warn); color: #111; font: 600 10px/16px var(--mono); text-align: center; }
+.notif .badge.danger { background: var(--danger); color: #fff; }
+.notif-panel { position: absolute; right: 0; top: 40px; width: min(420px, 90vw); z-index: 10; box-shadow: 0 12px 32px rgb(0 0 0 / 40%); }
+.notif-panel ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.notif-panel li { display: flex; align-items: center; gap: 10px; font-size: 13px; }
+.notif-panel .grow { flex: 1; }
+.affected ul { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 2px; max-height: 160px; overflow: auto; font-size: 12.5px; }
+.affected .name { overflow-wrap: anywhere; }
+details summary { cursor: pointer; font-size: 12.5px; }

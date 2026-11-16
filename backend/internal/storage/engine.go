@@ -291,6 +291,10 @@ func (e *Engine) PutChunk(ctx context.Context, owner, uploadID bson.ObjectID, in
 	encSize := format.EncryptedSize(length)
 	driveID, prov, release, err := e.place(ctx, encSize)
 	if err != nil {
+		if errors.Is(err, ErrPoolFull) || errors.Is(err, ErrNoDrive) {
+			kind := map[bool]string{true: "pool_full", false: "no_drive"}[errors.Is(err, ErrPoolFull)]
+			_ = e.Store.RaiseNotice(context.WithoutCancel(ctx), "upload_blocked", "danger", kind)
+		}
 		return err
 	}
 	stored := false
@@ -485,7 +489,8 @@ func (e *Engine) Collect(ctx context.Context) error {
 				err = prov.Delete(ctx, g.ObjectID)
 			}
 			if err != nil && !errors.Is(err, drive.ErrNotFound) {
-				slog.WarnContext(ctx, "gc: delete failed, will retry", "drive", g.DriveID.Hex(), "object", g.ObjectID, "error", err)
+				slog.WarnContext(ctx, "gc: delete failed, will retry", "drive", g.DriveID.Hex(), "class", drive.Class(err))
+				_ = e.Store.RaiseNotice(ctx, "gc_failed", "warn", g.DriveID.Hex())
 				continue
 			}
 			if err := e.Store.GarbageDone(ctx, g); err != nil {

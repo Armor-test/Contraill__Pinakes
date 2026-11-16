@@ -9,6 +9,7 @@ import { Pool } from './pages/Pool'
 import { Settings, Users } from './pages/Admin'
 import { Shares } from './pages/Shares'
 import { PublicShare } from './pages/PublicShare'
+import { Notifications } from './pages/Notifications'
 
 // Anonymous visitors of a share link get a standalone page, no session needed.
 const publicSlug = location.pathname.match(/^\/s\/([A-Za-z0-9]+)$/)?.[1]
@@ -119,6 +120,7 @@ function Workspace() {
         <header className="topbar">
           <div className="crumbs">{current === 'files' && crumbs ? crumbs : <span>{t(`nav.${current}` as Key)}</span>}</div>
           <div className="grow" />
+          {isOwner && <Notifications />}
           <div className="user-chip">
             <span className="hide-sm">{me.username}</span>
             <span className="avatar" aria-hidden="true">{me.username.slice(0, 2)}</span>

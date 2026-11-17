@@ -12,7 +12,7 @@ import (
 
 // Saved Google sign-in details for a Drive account. Sealed holds the
 // encrypted JSON (keys.PurposeVault, bound to the drive ID); plaintext never
-// reaches the DB. The collection is deliberately left out of metadata exports.
+// reaches the DB. Recovery bundles carry it still sealed.
 
 func (s *Store) vault() *mongo.Collection { return s.DB.Collection("drive_credentials") }
 

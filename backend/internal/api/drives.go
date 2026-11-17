@@ -315,9 +315,23 @@ type driveCredentials struct {
 
 // saveCredentials stores optional Google sign-in details for the owner's
 // reference. Pinakes never uses them to access Drive (OAuth does that).
+// vaultEnabled answers 403 vault_disabled unless the Owner turned the vault on.
+func (s *Server) vaultEnabled(w http.ResponseWriter, r *http.Request) bool {
+	st, err := s.Store.GetSettings(r.Context())
+	if err != nil {
+		fail(w, r, err)
+		return false
+	}
+	if !st.CredentialVault {
+		writeError(w, http.StatusForbidden, "vault_disabled")
+		return false
+	}
+	return true
+}
+
 func (s *Server) saveCredentials(w http.ResponseWriter, r *http.Request, owner *store.User) {
 	id, ok := pathID(w, r, "driveId")
-	if !ok {
+	if !ok || !s.vaultEnabled(w, r) {
 		return
 	}
 	var c driveCredentials
@@ -337,25 +351,10 @@ func (s *Server) saveCredentials(w http.ResponseWriter, r *http.Request, owner *
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// revealCredentials requires the owner's password again and is audited.
+// revealCredentials needs a fresh password confirmation (ownerFresh) and is audited.
 func (s *Server) revealCredentials(w http.ResponseWriter, r *http.Request, owner *store.User) {
 	id, ok := pathID(w, r, "driveId")
-	if !ok {
-		return
-	}
-	var body struct {
-		Password string `json:"password"`
-	}
-	if !readJSON(w, r, &body) {
-		return
-	}
-	if !s.limiter.Allow("reveal-user:" + owner.ID.Hex()) {
-		writeError(w, http.StatusTooManyRequests, "rate_limited")
-		return
-	}
-	if ok, err := auth.VerifyPassword(body.Password, owner.PasswordHash); err != nil || !ok {
-		s.audit(r, owner.Username, "vault.reveal_failed", id.Hex(), "")
-		writeError(w, http.StatusUnauthorized, "invalid_credentials")
+	if !ok || !s.vaultEnabled(w, r) {
 		return
 	}
 	sealed, err := s.Store.DriveCredentials(r.Context(), id)
@@ -374,6 +373,7 @@ func (s *Server) revealCredentials(w http.ResponseWriter, r *http.Request, owner
 		return
 	}
 	s.audit(r, owner.Username, "vault.reveal", id.Hex(), "")
+	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, c)
 }
 
@@ -392,12 +392,12 @@ func (s *Server) deleteCredentials(w http.ResponseWriter, r *http.Request, owner
 
 // recoveryExport returns what is needed to rebuild the file index and decrypt
 // data after losing the server: the master key, Drive accounts (tokens stay
-// sealed by that key) and every file manifest. It needs the owner's password,
-// and the bundle itself is encrypted with a separate passphrase, so the file
-// is useless without it. Decrypt with `pinakes recovery-decrypt`.
+// sealed by that key), every file manifest and the sealed credential vault.
+// It needs a fresh password confirmation (ownerFresh), and the bundle itself
+// is encrypted with a separate passphrase, so the file is useless without
+// it. Decrypt with `pinakes recovery-decrypt`.
 func (s *Server) recoveryExport(w http.ResponseWriter, r *http.Request, owner *store.User) {
 	var body struct {
-		Password   string `json:"password"`
 		Passphrase string `json:"passphrase"`
 	}
 	if !readJSON(w, r, &body) {
@@ -405,14 +405,6 @@ func (s *Server) recoveryExport(w http.ResponseWriter, r *http.Request, owner *s
 	}
 	if len([]rune(body.Passphrase)) < 12 || len(body.Passphrase) > 1024 {
 		writeError(w, http.StatusBadRequest, "weak_passphrase")
-		return
-	}
-	if !s.limiter.Allow("export-user:" + owner.ID.Hex()) {
-		writeError(w, http.StatusTooManyRequests, "rate_limited")
-		return
-	}
-	if ok, err := auth.VerifyPassword(body.Password, owner.PasswordHash); err != nil || !ok {
-		writeError(w, http.StatusUnauthorized, "invalid_credentials")
 		return
 	}
 	plain, err := recovery.Export(r.Context(), s.Store, s.Keys)

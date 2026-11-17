@@ -13,6 +13,9 @@ type session struct {
 	ID        string        `bson:"_id"` // SHA-256 of the cookie token, never the token itself
 	UserID    bson.ObjectID `bson:"userId"`
 	ExpiresAt time.Time     `bson:"expiresAt"` // TTL index removes expired sessions
+	// FreshUntil is set when the user re-entered their password; sensitive
+	// operations (vault, recovery export) require it to be in the future.
+	FreshUntil time.Time `bson:"freshUntil,omitempty"`
 }
 
 func (s *Store) sessions() *mongo.Collection { return s.DB.Collection("sessions") }
@@ -50,4 +53,14 @@ func (s *Store) DeleteSession(ctx context.Context, tokenID string) error {
 func (s *Store) DeleteUserSessions(ctx context.Context, userID bson.ObjectID) error {
 	_, err := s.sessions().DeleteMany(ctx, bson.M{"userId": userID})
 	return err
+}
+
+func (s *Store) MarkSessionFresh(ctx context.Context, tokenID string, until time.Time) error {
+	_, err := s.sessions().UpdateOne(ctx, bson.M{"_id": tokenID}, bson.M{"$set": bson.M{"freshUntil": until}})
+	return err
+}
+
+func (s *Store) SessionFresh(ctx context.Context, tokenID string, now time.Time) (bool, error) {
+	n, err := s.sessions().CountDocuments(ctx, bson.M{"_id": tokenID, "freshUntil": bson.M{"$gt": now}})
+	return n > 0, err
 }

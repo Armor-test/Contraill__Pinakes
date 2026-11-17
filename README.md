@@ -13,7 +13,7 @@ Pinakes needs **no domain, reverse proxy or internet exposure**. Run it on a hom
 - Google Drive connection over OAuth with the narrow `drive.file` scope. Pinakes can only see files it created.
 - A storage pool of any number of Drive accounts: chunks go to the account with the lowest projected fill ratio, physical space is reserved atomically, and full, throttled or signed-out accounts are routed around.
 - Share links (off by default): optional password, expiry and download limit, with HTTP Range so videos can seek.
-- Optional encrypted vault for each Drive's sign-in details. Revealing them needs the owner password and is logged.
+- Optional encrypted vault for each Drive's sign-in details, off until the owner turns it on. Every vault action needs the owner password again, reveals are logged, and Pinakes never sends these details to Google.
 - Garbage collection for deleted files and abandoned uploads, plus a security log.
 - Encrypted recovery bundles (master key and metadata): export from Settings, then restore onto a fresh installation with `pinakes restore`. See [docs/RECOVERY.md](docs/RECOVERY.md).
 - Web UI in English, with Turkish selectable in Settings.

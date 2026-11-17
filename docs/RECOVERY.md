@@ -10,11 +10,11 @@ The **recovery bundle** contains both. Without a bundle, losing the server means
 ## Making a bundle
 
 1. Sign in as the owner and open **Settings → Recovery bundle**.
-2. Enter your password and a separate **bundle passphrase** of at least 12 characters, then download the file.
+2. Enter your Pinakes password (it is checked again before every export) and a separate **bundle passphrase** of at least 12 characters, then download the file.
 3. Keep the file offline (for example on a USB stick) and the passphrase somewhere else (for example in a password manager). The bundle is encrypted with Argon2id and AES-256-GCM: the file alone is useless, and so is the passphrase alone.
 4. Make a new bundle after adding Drives or large amounts of data. A bundle only describes the files that existed when it was made.
 
-What a bundle **doesn't** contain: sign-in sessions, uploads in progress, share links, the saved Drive sign-in vault and the security log. After a restore, users sign in again and share links need to be recreated.
+The saved Drive sign-in vault is included, still encrypted with the master key inside the encrypted bundle. What a bundle **doesn't** contain: sign-in sessions, uploads in progress, share links and the security log. After a restore, users sign in again and share links need to be recreated.
 
 ## Restoring onto a fresh installation (CasaOS)
 

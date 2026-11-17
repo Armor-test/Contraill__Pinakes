@@ -265,3 +265,49 @@ func (s *Server) changePassword(w http.ResponseWriter, r *http.Request, u *store
 	s.audit(r, u.Username, "password.change", u.Username, "")
 	w.WriteHeader(http.StatusNoContent)
 }
+
+// freshWindow is how long a password confirmation unlocks sensitive actions.
+const freshWindow = 5 * time.Minute
+
+// confirmPassword re-authenticates the signed-in user, opening a short window
+// for sensitive actions (credential vault, recovery export).
+func (s *Server) confirmPassword(w http.ResponseWriter, r *http.Request, u *store.User) {
+	var body struct {
+		Password string `json:"password"`
+	}
+	if !readJSON(w, r, &body) {
+		return
+	}
+	if !s.limiter.Allow("confirm-user:" + u.ID.Hex()) {
+		writeError(w, http.StatusTooManyRequests, "rate_limited")
+		return
+	}
+	if ok, err := auth.VerifyPassword(body.Password, u.PasswordHash); err != nil || !ok {
+		s.audit(r, u.Username, "auth.confirm_failed", u.Username, "")
+		writeError(w, http.StatusUnauthorized, "invalid_credentials")
+		return
+	}
+	c, _ := r.Cookie(sessionCookie) // present: withUser checked it
+	if err := s.Store.MarkSessionFresh(r.Context(), auth.TokenID(c.Value), time.Now().Add(freshWindow)); err != nil {
+		fail(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// ownerFresh is ownerOnly plus a password confirmation within freshWindow.
+func (s *Server) ownerFresh(h userHandler) http.HandlerFunc {
+	return s.ownerOnly(func(w http.ResponseWriter, r *http.Request, u *store.User) {
+		c, _ := r.Cookie(sessionCookie)
+		fresh, err := s.Store.SessionFresh(r.Context(), auth.TokenID(c.Value), time.Now())
+		if err != nil {
+			fail(w, r, err)
+			return
+		}
+		if !fresh {
+			writeError(w, http.StatusForbidden, "confirm_required")
+			return
+		}
+		h(w, r, u)
+	})
+}

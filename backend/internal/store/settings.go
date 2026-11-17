@@ -13,6 +13,9 @@ type Settings struct {
 	RegistrationOpen bool `bson:"registrationOpen" json:"registrationOpen"`
 	// PublicSharing enables share links; off by default (nothing is exposed).
 	PublicSharing bool `bson:"publicSharing" json:"publicSharing"`
+	// CredentialVault enables the optional, encrypted store of Google sign-in
+	// details; off by default. Drive access never depends on it.
+	CredentialVault bool `bson:"credentialVault" json:"credentialVault"`
 }
 
 const settingsID = "instance"

@@ -130,3 +130,44 @@ test('drive connect, revoked grant, wrong-account refusal and reconnect', async 
   await expect(card.getByText('healthy')).toBeVisible()
   await expect(page.locator('article.drive', { hasText: email })).toHaveCount(1)
 })
+
+test('saved sign-in vault and owner notifications', async ({ page }) => {
+  await signIn(page)
+  const nav = (name: string) => page.getByRole('link', { name, exact: true })
+
+  // The vault is opt-in.
+  await nav('Storage pool').click()
+  const card = page.locator('article.drive', { hasText: 'pinakes.e2e@gmail.com' })
+  await expect(card.getByRole('button', { name: 'Saved sign-in' })).toHaveCount(0)
+  await nav('Settings').click()
+  await page.getByLabel('Let me save Google sign-in details for Drive accounts').check()
+
+  // Every vault action needs the Pinakes password again.
+  await nav('Storage pool').click()
+  await card.getByRole('button', { name: 'Saved sign-in' }).click()
+  await card.getByLabel('Your Pinakes password').fill('not my password')
+  await card.getByRole('button', { name: 'Unlock' }).click()
+  await expect(card.getByRole('alert')).toBeVisible()
+  await card.getByLabel('Your Pinakes password').fill('e2e owner password')
+  await card.getByRole('button', { name: 'Unlock' }).click()
+  await card.getByLabel('Google password').fill('e2e-google-secret')
+  await card.getByRole('button', { name: 'Save sign-in' }).click()
+  await expect(card.getByRole('button', { name: 'Copy' })).toBeVisible()
+  await expect(card.getByRole('link', { name: 'Open Google sign-in' })).toHaveAttribute('href', /accounts\.google\.com\/.*Email=pinakes\.e2e%40gmail\.com/)
+
+  await page.reload()
+  await card.getByRole('button', { name: 'Saved sign-in' }).click()
+  await card.getByLabel('Your Pinakes password').fill('e2e owner password')
+  await card.getByRole('button', { name: 'Unlock' }).click()
+  await expect(card.getByLabel('Google password')).toHaveValue('e2e-google-secret')
+
+  // With every account paused, the bell reports that nothing can take new files.
+  await card.getByRole('button', { name: 'Pause uploads' }).click()
+  await expect(card.getByText('disabled')).toBeVisible()
+  await page.reload()
+  await page.getByRole('button', { name: 'Notifications' }).click()
+  await expect(page.getByRole('dialog', { name: 'Notifications' })).toContainText('No Drive account can take new files right now.')
+  await page.keyboard.press('Escape')
+  await card.getByRole('button', { name: 'Resume uploads' }).click()
+  await expect(card.getByText('healthy')).toBeVisible()
+})

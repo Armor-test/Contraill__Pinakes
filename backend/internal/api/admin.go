@@ -31,6 +31,9 @@ func (s *Server) updateSettings(w http.ResponseWriter, r *http.Request, owner *s
 	if st.PublicSharing != before.PublicSharing {
 		s.audit(r, owner.Username, "settings.public_sharing", strconv.FormatBool(st.PublicSharing), "")
 	}
+	if st.CredentialVault != before.CredentialVault {
+		s.audit(r, owner.Username, "settings.credential_vault", strconv.FormatBool(st.CredentialVault), "")
+	}
 	if err := s.Store.SaveSettings(r.Context(), st); err != nil {
 		fail(w, r, err)
 		return

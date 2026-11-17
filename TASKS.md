@@ -35,7 +35,7 @@ Argon2id, session cookies, CSRF, login rate limit, per-user ownership, atomic qu
 
 ### §6 Credential vault
 - [x] Optional, AES-GCM sealed with a key derived from the master key (outside MongoDB), Owner-only, reveal re-authenticates
-- [ ] Fresh Owner authentication for update/delete; copy; Google sign-in shortcut; included in encrypted backups
+- [x] Opt-in setting (existing users migrated on); fresh Owner password confirmation (5 min, per session) for save/reveal/delete and recovery export; copy; Google sign-in link (opens Google, never submits the password); sealed vault included in recovery bundles → D-018
 
 ### §7 Recovery snapshot and restore
 - [ ] Snapshot-consistent export, versioned, per-collection checksums, includes vault and settings

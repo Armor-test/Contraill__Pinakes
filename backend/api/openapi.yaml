@@ -122,6 +122,25 @@ paths:
         "401": { $ref: "#/components/responses/Error" }
         "429": { $ref: "#/components/responses/Error" }
 
+  /api/v1/auth/confirm:
+    post:
+      operationId: confirmPassword
+      summary: Re-enter your password to unlock sensitive actions for 5 minutes in this session
+      description: Needed before the credential vault and the recovery export (403 confirm_required otherwise).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [password]
+              properties:
+                password: { type: string, format: password }
+      responses:
+        "204": { description: Confirmed }
+        "401": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+
   /api/v1/admin/settings:
     get:
       operationId: getSettings
@@ -436,7 +455,8 @@ paths:
       operationId: recoveryExport
       summary: Download the recovery bundle (master key + metadata), encrypted with a passphrase
       description: |
-        Requires the Owner password. The bundle is an Argon2id/AES-256-GCM envelope
+        Requires a recent password confirmation (POST /auth/confirm). The bundle
+        includes the credential vault, still sealed with the master key. It is an Argon2id/AES-256-GCM envelope
         decryptable with `PINAKES_RECOVERY_PASSPHRASE=... pinakes recovery-decrypt < bundle.json`.
       requestBody:
         required: true
@@ -444,9 +464,8 @@ paths:
           application/json:
             schema:
               type: object
-              required: [password, passphrase]
+              required: [passphrase]
               properties:
-                password: { type: string, format: password, description: The Owner's login password }
                 passphrase: { type: string, format: password, minLength: 12, description: Encrypts the bundle; keep it apart from the file }
       responses:
         "200":
@@ -455,13 +474,13 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Envelope" }
         "400": { $ref: "#/components/responses/Error" }
-        "401": { $ref: "#/components/responses/Error" }
-        "429": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
 
   /api/v1/admin/drives/{driveId}/credentials:
     put:
       operationId: saveDriveCredentials
-      summary: Store optional Google sign-in details (encrypted; never used for Drive access) (Owner)
+      summary: Store optional Google sign-in details (encrypted; never used for Drive access) (Owner, confirmed)
+      description: 403 vault_disabled unless settings.credentialVault is on; 403 confirm_required without a recent POST /auth/confirm.
       parameters:
         - { name: driveId, in: path, required: true, schema: { type: string } }
       requestBody:
@@ -471,10 +490,11 @@ paths:
             schema: { $ref: "#/components/schemas/DriveCredentials" }
       responses:
         "204": { description: Saved }
+        "403": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
     delete:
       operationId: deleteDriveCredentials
-      summary: Forget saved sign-in details (Owner)
+      summary: Forget saved sign-in details (Owner, confirmed)
       parameters:
         - { name: driveId, in: path, required: true, schema: { type: string } }
       responses:
@@ -483,25 +503,16 @@ paths:
   /api/v1/admin/drives/{driveId}/credentials/reveal:
     post:
       operationId: revealDriveCredentials
-      summary: Show saved sign-in details; requires the owner password and is audited (Owner)
+      summary: Show saved sign-in details; audited (Owner, confirmed)
       parameters:
         - { name: driveId, in: path, required: true, schema: { type: string } }
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [password]
-              properties:
-                password: { type: string, format: password }
       responses:
         "200":
           description: Plaintext details
           content:
             application/json:
               schema: { $ref: "#/components/schemas/DriveCredentials" }
-        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
         "429": { $ref: "#/components/responses/Error" }
 
@@ -788,6 +799,7 @@ components:
       properties:
         registrationOpen: { type: boolean }
         publicSharing: { type: boolean, description: "Off by default; enables share links" }
+        credentialVault: { type: boolean, description: "Off by default; enables the optional encrypted store of Google sign-in details" }
     User:
       type: object
       required: [id, username, role, disabled, quotaBytes, usedBytes]

@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react'
-import { api, errorText, formatBytes, type DriveAccount } from '../api'
+import { api, ApiError, errorText, formatBytes, type DriveAccount } from '../api'
 import { useI18n, type Key } from '../i18n'
 import { Bar, Cells, Icon, Stat, toneFor } from '../ui'
 
@@ -39,10 +39,19 @@ async function connect(setError: (s: string) => void, t: (k: Key) => string, dri
   }
 }
 
+type Creds = { email: string; password: string; note: string }
+
+/**
+ * Optional saved Google sign-in. Every action needs the Owner's password again
+ * (a 5-minute window per session); the details are shown for copying and never
+ * sent to Google by Pinakes.
+ */
 function Vault({ d, onChange }: { d: DriveAccount; onChange: () => void }) {
   const { t } = useI18n()
   const [open, setOpen] = useState(false)
-  const [shown, setShown] = useState<{ email: string; password: string; note: string } | null>(null)
+  const [unlocked, setUnlocked] = useState(false)
+  const [shown, setShown] = useState<Creds | null>(null)
+  const [copied, setCopied] = useState(false)
   const [error, setError] = useState('')
   const path = `/admin/drives/${d.id}/credentials`
   const run = async (fn: () => Promise<void>) => {
@@ -50,23 +59,33 @@ function Vault({ d, onChange }: { d: DriveAccount; onChange: () => void }) {
       setError('')
       await fn()
     } catch (e) {
+      if (e instanceof ApiError && e.code === 'confirm_required') setUnlocked(false) // window expired
       setError(errorText(e, t))
     }
   }
+  const unlock = (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault()
+    const password = new FormData(e.currentTarget).get('password')
+    void run(async () => {
+      await api('POST', '/auth/confirm', { password })
+      setUnlocked(true)
+      if (d.hasCredentials) setShown(await api<Creds>('POST', `${path}/reveal`))
+    })
+  }
   const save = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault()
-    const f = Object.fromEntries(new FormData(e.currentTarget))
+    const f = Object.fromEntries(new FormData(e.currentTarget)) as Creds
     void run(async () => {
       await api('PUT', path, f)
-      setShown(null)
+      setShown(f)
       onChange()
     })
   }
-  const reveal = (e: FormEvent<HTMLFormElement>) => {
-    e.preventDefault()
-    const password = new FormData(e.currentTarget).get('password')
-    void run(async () => setShown(await api('POST', `${path}/reveal`, { password })))
-  }
+  const copy = (text: string) =>
+    navigator.clipboard.writeText(text).then(() => {
+      setCopied(true)
+      setTimeout(() => setCopied(false), 1500)
+    })
 
   if (!open) {
     return (
@@ -75,22 +94,30 @@ function Vault({ d, onChange }: { d: DriveAccount; onChange: () => void }) {
       </button>
     )
   }
+  const email = shown?.email || d.email
   return (
     <div className="vault">
       <p className="muted">{t('pool.signinNote')}</p>
-      {d.hasCredentials && !shown && (
-        <form className="row" onSubmit={reveal}>
-          <input name="password" type="password" required autoComplete="current-password" placeholder={t('pool.signinOwnerPassword')} aria-label={t('pool.signinOwnerPassword')} />
-          <button className="btn">{t('pool.signinReveal')}</button>
+      {!unlocked ? (
+        <form className="row" onSubmit={unlock}>
+          <input name="password" type="password" required autoFocus autoComplete="current-password" placeholder={t('pool.signinOwnerPassword')} aria-label={t('pool.signinOwnerPassword')} />
+          <button className="btn">{t('pool.signinUnlock')}</button>
         </form>
-      )}
-      {(!d.hasCredentials || shown) && (
+      ) : (
         <form className="vault-form" onSubmit={save}>
-          <input name="email" defaultValue={shown?.email ?? d.email} placeholder={t('pool.signinEmail')} aria-label={t('pool.signinEmail')} autoComplete="off" />
-          <input name="password" type={shown ? 'text' : 'password'} defaultValue={shown?.password} placeholder={t('pool.signinPassword')} aria-label={t('pool.signinPassword')} autoComplete="off" spellCheck={false} />
+          <input name="email" defaultValue={email} placeholder={t('pool.signinEmail')} aria-label={t('pool.signinEmail')} autoComplete="off" />
+          <div className="row">
+            <input name="password" type="text" defaultValue={shown?.password} placeholder={t('pool.signinPassword')} aria-label={t('pool.signinPassword')} autoComplete="off" spellCheck={false} />
+            {shown?.password && (
+              <button type="button" className="btn ghost" onClick={() => copy(shown.password)}>{copied ? t('pool.signinCopied') : t('pool.signinCopy')}</button>
+            )}
+          </div>
           <input name="note" defaultValue={shown?.note} placeholder={t('pool.signinNoteField')} aria-label={t('pool.signinNoteField')} />
           <div className="row">
             <button className="btn">{t('pool.signinSave')}</button>
+            <a className="btn ghost" href={`https://accounts.google.com/AccountChooser?Email=${encodeURIComponent(email)}&continue=https://drive.google.com/`} target="_blank" rel="noreferrer noopener">
+              {t('pool.signinGoogle')}
+            </a>
             {d.hasCredentials && (
               <button type="button" className="btn ghost danger" onClick={() => run(async () => { await api('DELETE', path); setShown(null); onChange() })}>
                 {t('pool.signinDelete')}
@@ -128,7 +155,7 @@ function AffectedFiles({ driveId, objects }: { driveId: string; objects: number 
   )
 }
 
-function DriveCard({ d, onChange, onError }: { d: DriveAccount; onChange: () => void; onError: (s: string) => void }) {
+function DriveCard({ d, vault, onChange, onError }: { d: DriveAccount; vault: boolean; onChange: () => void; onError: (s: string) => void }) {
   const { t, lang } = useI18n()
   const fmt = new Intl.DateTimeFormat(lang, { dateStyle: 'short', timeStyle: 'short' })
   const when = (iso?: string) => (iso ? fmt.format(new Date(iso)) : t('pool.never'))
@@ -171,7 +198,7 @@ function DriveCard({ d, onChange, onError }: { d: DriveAccount; onChange: () => 
       {d.status === 'AUTH_REQUIRED' && <p className="notice" role="alert">{t('pool.authHelp')}</p>}
       <AffectedFiles driveId={d.id} objects={d.objects} />
       <div className="drive-actions">
-        <Vault d={d} onChange={onChange} />
+        {vault && <Vault d={d} onChange={onChange} />}
         <div className="drive-actions push">
           {d.status === 'AUTH_REQUIRED' ? (
             <button className="btn primary" onClick={() => connect(onError, t, d.id)}>{t('pool.reconnect')}</button>
@@ -232,6 +259,10 @@ export function Pool() {
   const { t } = useI18n()
   const [drives, setDrives] = useState<DriveAccount[] | null>(null)
   const [error, setError] = useState('')
+  const [vault, setVault] = useState(false)
+  useEffect(() => {
+    api<{ credentialVault: boolean }>('GET', '/admin/settings').then((s) => setVault(s.credentialVault), () => {})
+  }, [])
   const [version, setVersion] = useState(0)
   // ?drive=connected|denied|failed is set by the OAuth callback redirect.
   const [params] = useState(() => new URLSearchParams(location.search))
@@ -276,7 +307,7 @@ export function Pool() {
         <section className="card">
           <div className="drives">
             {drives.map((d) => (
-              <DriveCard key={d.id} d={d} onChange={() => setVersion((v) => v + 1)} onError={setError} />
+              <DriveCard key={d.id} d={d} vault={vault} onChange={() => setVersion((v) => v + 1)} onError={setError} />
             ))}
           </div>
           <div className="legend">

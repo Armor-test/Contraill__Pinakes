@@ -210,8 +210,21 @@ func TestCredentialVault(t *testing.T) {
 	path := "/api/v1/admin/drives/" + id + "/credentials"
 	secret := "hunter2-google-password"
 
-	if code, _ := owner.raw("PUT", path, []byte(fmt.Sprintf(`{"email":"me@gmail.com","password":%q,"note":"2FA on phone"}`, secret)),
-		map[string]string{"Content-Type": "application/json"}); code != 204 {
+	save := func() int {
+		code, _ := owner.raw("PUT", path, []byte(fmt.Sprintf(`{"email":"me@gmail.com","password":%q,"note":"2FA on phone"}`, secret)),
+			map[string]string{"Content-Type": "application/json"})
+		return code
+	}
+	if code := save(); code != 403 {
+		t.Fatalf("saving needs a fresh password confirmation: %d", code)
+	}
+	owner.must(401, "POST", "/api/v1/auth/confirm", map[string]string{"password": "wrong password!"})
+	owner.must(204, "POST", "/api/v1/auth/confirm", map[string]string{"password": "long enough password"})
+	if code := save(); code != 403 {
+		t.Fatalf("the vault is off by default: %d", code)
+	}
+	owner.must(200, "PATCH", "/api/v1/admin/settings", map[string]bool{"credentialVault": true})
+	if code := save(); code != 204 {
 		t.Fatalf("save: %d", code)
 	}
 	if _, b := owner.raw("GET", "/api/v1/admin/drives", nil, nil); !bytes.Contains(b, []byte(`"hasCredentials":true`)) || bytes.Contains(b, []byte(secret)) {
@@ -226,17 +239,17 @@ func TestCredentialVault(t *testing.T) {
 			t.Fatal("plaintext credentials stored in the database")
 		}
 	}
-	alice.must(403, "POST", path+"/reveal", map[string]string{"password": "long enough password"})
-	owner.must(401, "POST", path+"/reveal", map[string]string{"password": "wrong password!"})
-	got := owner.must(200, "POST", path+"/reveal", map[string]string{"password": "long enough password"})
+	alice.must(204, "POST", "/api/v1/auth/confirm", map[string]string{"password": "long enough password"})
+	alice.must(403, "POST", path+"/reveal", nil) // a fresh session is not enough without the Owner role
+	got := owner.must(200, "POST", path+"/reveal", nil)
 	if got["password"] != secret || got["note"] != "2FA on phone" {
 		t.Fatalf("revealed = %v", got)
 	}
-	if _, b := owner.raw("GET", "/api/v1/admin/audit", nil, nil); !bytes.Contains(b, []byte(`"vault.reveal"`)) || !bytes.Contains(b, []byte(`"vault.reveal_failed"`)) {
+	if _, b := owner.raw("GET", "/api/v1/admin/audit", nil, nil); !bytes.Contains(b, []byte(`"vault.reveal"`)) || !bytes.Contains(b, []byte(`"auth.confirm_failed"`)) {
 		t.Fatalf("audit log missing vault events: %s", b)
 	}
 	owner.must(204, "DELETE", path, nil)
-	owner.must(404, "POST", path+"/reveal", map[string]string{"password": "long enough password"})
+	owner.must(404, "POST", path+"/reveal", nil)
 }
 
 func TestDisableDriveStopsNewUploads(t *testing.T) {

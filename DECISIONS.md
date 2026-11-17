@@ -209,3 +209,11 @@ D-006'daki setup token tamamen kaldırıldı: kod, yapılandırma, arayüz, belg
 - **Günlük egress:** sayaç Mongo'dadır (`usage`, TTL 8 gün), bu yüzden yeniden başlatmayla sıfırlanmaz. Varsayılan tavan 900 GiB/UTC günüdür; aşılırsa indirmeler `503 egress_limit` alır.
 - **Zaman aşımları:** Google HTTP istemcisinde dial 15 s, TLS 15 s, yanıt başlığı 90 s. Gövde akışları çağıranın context'ine bağlıdır, böylece istemci bağlantıyı kestiğinde akış da iptal olur.
 - **Politika:** hesap döndürme veya sınırları aşmaya yönelik trafik dağıtımı yapılmaz. Cloud projesine faturalama hesabı bağlanmaması önerilir.
+
+## D-018 — Kimlik bilgisi kasası: isteğe bağlı, taze onay, yedekte mühürlü (2026-11-17)
+
+- **Varsayılan kapalı.** Kasa `settings.credentialVault` ile açılır. Kasayı zaten kullanan kurulumlar bir migration ile açık kalır. Kapalıyken kaydetme ve gösterme `403 vault_disabled` döner; silme her zaman mümkündür.
+- **Taze onay.** `POST /auth/confirm` parolayı yeniden doğrular ve yalnız o oturum için 5 dakikalık bir pencere açar. Kasada kaydetme, gösterme ve silme ile kurtarma dışa aktarımı bu pencereyi ister (`403 confirm_required`). Başarısız denemeler denetim kaydına `auth.confirm_failed` olarak yazılır ve rate limit uygulanır. Eski "her istekte parola gövdesi" yöntemi kaldırıldı.
+- **Kullanım.** UI bilgiyi yalnız onaydan sonra gösterir ve kopyalama sağlar. "Google girişini aç" düğmesi accounts.google.com'u e-posta önceden seçili olarak açar. Parola Google'a hiçbir yolla otomatik gönderilmez; kullanıcı yapıştırır.
+- **Yedek.** `drive_credentials` kurtarma paketine master key ile mühürlü hâliyle girer. Paketin kendisi passphrase ile ayrıca şifrelenir; geri yüklemede aynı master key geldiği için açılabilir.
+- Kasa yalnız Drive hesaplarının Google giriş bilgileri içindir. Pi'nin yönetici parolası gibi sunucu sırları buraya konmaz.

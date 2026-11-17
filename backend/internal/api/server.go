@@ -50,6 +50,7 @@ func (s *Server) Routes() map[string]http.HandlerFunc {
 		"POST /api/v1/auth/logout":   s.logout,
 		"GET /api/v1/auth/me":        s.withUser(s.me),
 		"POST /api/v1/auth/password": s.withUser(s.changePassword),
+		"POST /api/v1/auth/confirm":  s.withUser(s.confirmPassword),
 
 		"GET /api/v1/admin/settings":                       s.ownerOnly(s.getSettings),
 		"PATCH /api/v1/admin/settings":                     s.ownerOnly(s.updateSettings),
@@ -71,7 +72,7 @@ func (s *Server) Routes() map[string]http.HandlerFunc {
 		"POST /api/v1/admin/drives/connect":                   s.ownerOnly(s.connectDrive),
 		"DELETE /api/v1/admin/drives/{driveId}":               s.ownerOnly(s.removeDrive),
 		"GET /api/v1/drive/callback":                          s.ownerOnly(s.driveCallback),
-		"POST /api/v1/admin/recovery-export":                  s.ownerOnly(s.recoveryExport),
+		"POST /api/v1/admin/recovery-export":                  s.ownerFresh(s.recoveryExport),
 		"PATCH /api/v1/admin/drives/{driveId}":                s.ownerOnly(s.updateDrive),
 		"GET /api/v1/admin/audit":                             s.ownerOnly(s.listAudit),
 		"GET /api/v1/admin/metrics":                           s.ownerOnly(s.metrics),
@@ -79,9 +80,9 @@ func (s *Server) Routes() map[string]http.HandlerFunc {
 		"POST /api/v1/admin/notifications/{noticeId}/dismiss": s.ownerOnly(s.dismissNotification),
 		"GET /api/v1/admin/drives/{driveId}/files":            s.ownerOnly(s.driveFiles),
 
-		"PUT /api/v1/admin/drives/{driveId}/credentials":         s.ownerOnly(s.saveCredentials),
-		"POST /api/v1/admin/drives/{driveId}/credentials/reveal": s.ownerOnly(s.revealCredentials),
-		"DELETE /api/v1/admin/drives/{driveId}/credentials":      s.ownerOnly(s.deleteCredentials),
+		"PUT /api/v1/admin/drives/{driveId}/credentials":         s.ownerFresh(s.saveCredentials),
+		"POST /api/v1/admin/drives/{driveId}/credentials/reveal": s.ownerFresh(s.revealCredentials),
+		"DELETE /api/v1/admin/drives/{driveId}/credentials":      s.ownerFresh(s.deleteCredentials),
 
 		"POST /api/v1/shares":             s.withUser(s.createShare),
 		"GET /api/v1/shares":              s.withUser(s.listShares),

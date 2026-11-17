@@ -39,6 +39,16 @@ var migrations = []migration{
 			bson.M{"$set": bson.M{"quotaBytes": UnlimitedQuota}})
 		return err
 	}},
+	{"2026-11-17-vault-opt-in", func(ctx context.Context, s *Store) error {
+		// The vault became opt-in; installations already using it keep it on.
+		n, err := s.vault().CountDocuments(ctx, bson.M{})
+		if err != nil || n == 0 {
+			return err
+		}
+		_, err = s.DB.Collection("settings").UpdateOne(ctx, bson.M{"_id": settingsID, "credentialVault": bson.M{"$exists": false}},
+			bson.M{"$set": bson.M{"credentialVault": true}})
+		return err
+	}},
 }
 
 // ReapplyMigrations runs every migration again (they are idempotent). Restore

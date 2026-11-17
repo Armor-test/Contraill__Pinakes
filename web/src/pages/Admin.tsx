@@ -165,7 +165,7 @@ export function Settings({ me, onInstanceChange, shareBase }: { me: User; onInst
   )
 }
 
-type InstanceFlags = { registrationOpen: boolean; publicSharing: boolean }
+type InstanceFlags = { registrationOpen: boolean; publicSharing: boolean; credentialVault: boolean }
 
 function InstanceSettings({ onInstanceChange, shareBase }: { onInstanceChange: (p: Partial<Instance>) => void; shareBase: string }) {
   const { t } = useI18n()
@@ -214,6 +214,16 @@ function InstanceSettings({ onInstanceChange, shareBase }: { onInstanceChange: (
         <p className="muted" style={{ margin: '10px 0 0', maxWidth: '70ch', fontSize: 12.5 }}>
           {t('settings.sharingNote', { base: shareBase || location.origin })}
         </p>
+      </section>
+      <section className="card">
+        <div className="card-head"><h2>{t('settings.vault')}</h2></div>
+        {st && (
+          <label className="check">
+            <input type="checkbox" checked={st.credentialVault} onChange={(e) => change({ credentialVault: e.target.checked })} />
+            {t('settings.vaultToggle')}
+          </label>
+        )}
+        <p className="muted" style={{ margin: '10px 0 0', maxWidth: '70ch', fontSize: 12.5 }}>{t('settings.vaultNote')}</p>
       </section>
     </>
   )
@@ -302,7 +312,8 @@ function RecoveryExport() {
         setError(t('settings.recoveryMismatch'))
         return
       }
-      const bundle = await api<object>('POST', '/admin/recovery-export', { password: f.get('password'), passphrase: f.get('passphrase') })
+      await api('POST', '/auth/confirm', { password: f.get('password') })
+      const bundle = await api<object>('POST', '/admin/recovery-export', { passphrase: f.get('passphrase') })
       const url = URL.createObjectURL(new Blob([JSON.stringify(bundle, null, 2)], { type: 'application/json' }))
       const a = Object.assign(document.createElement('a'), { href: url, download: `pinakes-recovery-${new Date().toISOString().slice(0, 10)}.json` })
       a.click()

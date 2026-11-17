@@ -7,9 +7,11 @@ import (
 	"go.mongodb.org/mongo-driver/v2/bson"
 )
 
-// ExportedCollections are part of a recovery bundle. Sessions, uploads in
-// progress, share links, the credential vault and the audit log are not.
-var ExportedCollections = []string{"settings", "users", "drives", "entries", "tombstones", "garbage"}
+// ExportedCollections are part of a recovery bundle. The credential vault is
+// included still sealed with the master key (the bundle adds its own
+// passphrase encryption). Sessions, uploads in progress, share links and the
+// audit log are not.
+var ExportedCollections = []string{"settings", "users", "drives", "entries", "tombstones", "garbage", "drive_credentials"}
 
 // ExportMetadata dumps the collections needed to rebuild the file index as
 // relaxed MongoDB Extended JSON (lossless, restorable with UnmarshalExtJSON).

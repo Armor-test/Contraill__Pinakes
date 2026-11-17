@@ -8,6 +8,11 @@ services:
     ulimits:
       nofile: { soft: 64000, hard: 64000 }
     container_name: pinakes-mongo
+    # The entrypoint drops to the mongodb user itself; nothing may gain privileges after that.
+    security_opt: ["no-new-privileges:true"]
+    logging:
+      driver: local
+      options: { max-size: "10m", max-file: "3" }
     # Auth on a single-member replica set needs a keyFile; members never change,
     # so a fresh one is generated at every start and never stored.
     entrypoint: ["bash", "-c", "head -c 756 /dev/urandom | base64 > /tmp/keyfile && chmod 400 /tmp/keyfile && chown 999:999 /tmp/keyfile && exec docker-entrypoint.sh \"$$@\"", "--"]
@@ -44,6 +49,15 @@ services:
     image: pinakes:local
     container_name: pinakes
     restart: unless-stopped
+    # Hardening: nothing but /data (volume) and /tmp (memory) is writable, no
+    # Linux capabilities, no privilege gain. Logs rotate (Docker's default never does).
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    logging:
+      driver: local
+      options: { max-size: "10m", max-file: "3" }
     environment:
       PINAKES_MONGO_URI: mongodb://mongo:27017/?replicaSet=rs0
       PINAKES_MONGO_USERNAME: pinakes_app # password: PINAKES_MONGO_PASSWORD in secrets.env

@@ -54,7 +54,10 @@ Argon2id, session cookies, CSRF, login rate limit, per-user ownership, atomic qu
 
 ### §11 Security
 - [x] PKCE (S256) for Drive consent
-- [ ] CSP; session list/revoke; container hardening; HTTPS via Tailscale Serve (documented)
+- [x] CSP (same-origin only, no inline script/style, frame-ancestors none), COOP, Permissions-Policy
+- [x] Session list (device, IP, created) with per-session and "everywhere else" sign-out; fresh-confirmation window per session (D-018)
+- [x] Container hardening: app read-only rootfs + tmpfs /tmp, cap_drop ALL, no-new-privileges; mongo no-new-privileges; log rotation (CasaOS acceptance to verify in Phase B)
+- [ ] HTTPS via Tailscale Serve documented (with DEPLOYMENT.md, §17)
 
 ### §12 Drive reliability
 - [x] `invalid_grant` vs transient errors; forced refresh before declaring AUTH_REQUIRED
@@ -68,7 +71,8 @@ Argon2id, session cookies, CSRF, login rate limit, per-user ownership, atomic qu
 - [ ] Playwright suite with simulated OAuth (connect, reconnect, wrong account, expired token, vault, drain UI)
 
 ### §15 Deployment
-- [ ] Log rotation, resource limits, hardening, pre-upgrade backup, rollback, host-independent CasaOS icon
+- [x] Log rotation and hardening (see §11)
+- [ ] Resource limits, pre-upgrade backup, rollback, env validation, host-independent CasaOS icon
 
 ### §16 Performance
 - [ ] Chunk prefetch on download; metrics; index review

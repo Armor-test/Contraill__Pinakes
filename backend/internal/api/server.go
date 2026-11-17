@@ -45,12 +45,15 @@ func (s *Server) Routes() map[string]http.HandlerFunc {
 		"GET /api/v1/health":   s.health,
 		"GET /api/v1/instance": s.instance,
 
-		"POST /api/v1/auth/register": s.register,
-		"POST /api/v1/auth/login":    s.login,
-		"POST /api/v1/auth/logout":   s.logout,
-		"GET /api/v1/auth/me":        s.withUser(s.me),
-		"POST /api/v1/auth/password": s.withUser(s.changePassword),
-		"POST /api/v1/auth/confirm":  s.withUser(s.confirmPassword),
+		"POST /api/v1/auth/register":               s.register,
+		"POST /api/v1/auth/login":                  s.login,
+		"POST /api/v1/auth/logout":                 s.logout,
+		"GET /api/v1/auth/me":                      s.withUser(s.me),
+		"POST /api/v1/auth/password":               s.withUser(s.changePassword),
+		"POST /api/v1/auth/confirm":                s.withUser(s.confirmPassword),
+		"GET /api/v1/auth/sessions":                s.withUser(s.listSessions),
+		"DELETE /api/v1/auth/sessions":             s.withUser(s.revokeOtherSessions),
+		"DELETE /api/v1/auth/sessions/{sessionId}": s.withUser(s.revokeSession),
 
 		"GET /api/v1/admin/settings":                       s.ownerOnly(s.getSettings),
 		"PATCH /api/v1/admin/settings":                     s.ownerOnly(s.updateSettings),
@@ -254,6 +257,13 @@ func securityHeaders(next http.Handler) http.Handler {
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("X-Frame-Options", "DENY")
 		h.Set("Referrer-Policy", "no-referrer")
+		h.Set("Cross-Origin-Opener-Policy", "same-origin")
+		h.Set("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=(), usb=()")
+		// The web UI is a same-origin bundle (fonts included). React sets styles
+		// through the CSSOM, which style-src does not restrict. File previews
+		// override this with a stricter sandbox policy (content.go).
+		h.Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; "+
+			"media-src 'self' blob:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'")
 		next.ServeHTTP(w, r)
 	})
 }

@@ -428,3 +428,68 @@ func TestDriveConnectNeedsOAuthConfig(t *testing.T) {
 		t.Fatalf("list drives: %d", code)
 	}
 }
+
+func TestSessionsListAndRevoke(t *testing.T) {
+	e := newEnv(t)
+	laptop := e.owner()
+	phone := e.client()
+	phone.must(200, "POST", "/api/v1/auth/login", map[string]string{"username": "owner", "password": "long enough password"})
+	tablet := e.client()
+	tablet.must(200, "POST", "/api/v1/auth/login", map[string]string{"username": "owner@example.com", "password": "long enough password"})
+	alice, _ := e.user(laptop, "alice")
+
+	var list []map[string]any
+	_, b := laptop.raw("GET", "/api/v1/auth/sessions", nil, nil)
+	if err := json.Unmarshal(b, &list); err != nil || len(list) != 3 {
+		t.Fatalf("sessions: %s", b)
+	}
+	var phoneID string
+	current := 0
+	for _, s := range list {
+		if s["current"] == true {
+			current++
+		}
+		if s["ip"] == "" || s["createdAt"] == nil {
+			t.Fatalf("session without details: %v", s)
+		}
+	}
+	_, b = phone.raw("GET", "/api/v1/auth/sessions", nil, nil)
+	var fromPhone []map[string]any
+	_ = json.Unmarshal(b, &fromPhone)
+	for _, s := range fromPhone {
+		if s["current"] == true {
+			phoneID = s["id"].(string)
+		}
+	}
+	if current != 1 || phoneID == "" {
+		t.Fatalf("current flag: %d %q", current, phoneID)
+	}
+
+	alice.must(404, "DELETE", "/api/v1/auth/sessions/"+phoneID, nil) // not hers
+	phone.must(200, "GET", "/api/v1/auth/me", nil)
+	laptop.must(204, "DELETE", "/api/v1/auth/sessions/"+phoneID, nil)
+	phone.must(401, "GET", "/api/v1/auth/me", nil)
+
+	laptop.must(204, "DELETE", "/api/v1/auth/sessions", nil)
+	tablet.must(401, "GET", "/api/v1/auth/me", nil)
+	laptop.must(200, "GET", "/api/v1/auth/me", nil)
+	alice.must(200, "GET", "/api/v1/auth/me", nil) // other users untouched
+}
+
+func TestSecurityHeaders(t *testing.T) {
+	e := newEnv(t)
+	res, err := http.Get(e.srv.URL + "/api/v1/health")
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	csp := res.Header.Get("Content-Security-Policy")
+	for _, want := range []string{"default-src 'self'", "script-src 'self'", "frame-ancestors 'none'", "object-src 'none'"} {
+		if !strings.Contains(csp, want) {
+			t.Fatalf("CSP %q lacks %q", csp, want)
+		}
+	}
+	if res.Header.Get("X-Frame-Options") != "DENY" || res.Header.Get("Cross-Origin-Opener-Policy") != "same-origin" {
+		t.Fatalf("headers: %v", res.Header)
+	}
+}

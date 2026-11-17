@@ -141,6 +141,45 @@ paths:
         "401": { $ref: "#/components/responses/Error" }
         "429": { $ref: "#/components/responses/Error" }
 
+  /api/v1/auth/sessions:
+    get:
+      operationId: listSessions
+      summary: Your signed-in sessions (this browser is marked current)
+      responses:
+        "200":
+          description: Live sessions, newest first
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  required: [id, expiresAt, current]
+                  properties:
+                    id: { type: string, description: Stored hash of the session token; cannot be used to sign in }
+                    createdAt: { type: string, format: date-time }
+                    expiresAt: { type: string, format: date-time }
+                    userAgent: { type: string }
+                    ip: { type: string }
+                    current: { type: boolean }
+        "401": { $ref: "#/components/responses/Error" }
+    delete:
+      operationId: revokeOtherSessions
+      summary: Sign out every other session of yours
+      responses:
+        "204": { description: Other sessions ended }
+        "401": { $ref: "#/components/responses/Error" }
+
+  /api/v1/auth/sessions/{sessionId}:
+    delete:
+      operationId: revokeSession
+      summary: Sign out one of your sessions
+      parameters:
+        - { name: sessionId, in: path, required: true, schema: { type: string } }
+      responses:
+        "204": { description: Ended }
+        "404": { $ref: "#/components/responses/Error" }
+
   /api/v1/admin/settings:
     get:
       operationId: getSettings

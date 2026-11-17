@@ -117,10 +117,10 @@ func TestParallelReservationsNeverExceedQuota(t *testing.T) {
 func TestSessionsDieWithDisabledUser(t *testing.T) {
 	s := storetest.New(t)
 	u, _ := s.CreateUser(ctx, "alice", "", "h", store.RoleUser, 0)
-	if err := s.CreateSession(ctx, "tok", u.ID, time.Hour); err != nil {
+	if err := s.CreateSession(ctx, "tok", u.ID, time.Hour, "", ""); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.CreateSession(ctx, "old", u.ID, -time.Second); err != nil {
+	if err := s.CreateSession(ctx, "old", u.ID, -time.Second, "", ""); err != nil {
 		t.Fatal(err)
 	}
 	if got, err := s.SessionUser(ctx, "tok"); err != nil || got.ID != u.ID {

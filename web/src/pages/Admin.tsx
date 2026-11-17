@@ -158,6 +158,7 @@ export function Settings({ me, onInstanceChange, shareBase }: { me: User; onInst
         </label>
       </section>
       <ChangePassword />
+      <Sessions />
       {me.role === 'OWNER' && <InstanceSettings onInstanceChange={onInstanceChange} shareBase={shareBase} />}
       {me.role === 'OWNER' && <RecoveryExport />}
       {me.role === 'OWNER' && <AuditLog />}
@@ -257,6 +258,53 @@ function AuditLog() {
           </table>
         </div>
       )}
+    </section>
+  )
+}
+
+type SessionInfo = { id: string; createdAt?: string; userAgent?: string; ip?: string; current: boolean }
+
+/** "Firefox on Linux" from a user-agent string; unknown parts fall back to the raw string. */
+function device(ua = '') {
+  const browser = [['Edg/', 'Edge'], ['Firefox/', 'Firefox'], ['Chrome/', 'Chrome'], ['Safari/', 'Safari']].find(([k]) => ua.includes(k))?.[1]
+  const os = [['Android', 'Android'], ['iPhone', 'iOS'], ['iPad', 'iPadOS'], ['Windows', 'Windows'], ['Mac OS', 'macOS'], ['Linux', 'Linux']].find(([k]) => ua.includes(k))?.[1]
+  return browser && os ? `${browser} · ${os}` : ua.slice(0, 60) || '—'
+}
+
+function Sessions() {
+  const { t, lang } = useI18n()
+  const [list, setList] = useState<SessionInfo[] | null>(null)
+  const [version, setVersion] = useState(0)
+  const [error, setError] = useState('')
+  useEffect(() => {
+    api<SessionInfo[]>('GET', '/auth/sessions').then(setList, (e) => setError(errorText(e, t)))
+  }, [version, t])
+  const act = (path: string) =>
+    api('DELETE', path).then(() => setVersion((v) => v + 1), (e) => setError(errorText(e, t)))
+  const date = new Intl.DateTimeFormat(lang, { dateStyle: 'short', timeStyle: 'short' })
+  return (
+    <section className="card">
+      <div className="card-head">
+        <h2>{t('settings.sessions')}</h2>
+        {list && list.length > 1 && <button className="btn ghost" onClick={() => act('/auth/sessions')}>{t('settings.sessionsOthers')}</button>}
+      </div>
+      {error && <p role="alert">{error}</p>}
+      <div className="table-wrap">
+      <table>
+        <tbody>
+          {list?.map((s) => (
+            <tr key={s.id}>
+              <td>{device(s.userAgent)} {s.current && <span className="pill ok">{t('settings.sessionCurrent')}</span>}</td>
+              <td className="mono muted">{s.ip}</td>
+              <td className="mono muted">{s.createdAt ? date.format(new Date(s.createdAt)) : '—'}</td>
+              <td style={{ textAlign: 'right' }}>
+                {!s.current && <button className="btn ghost" onClick={() => act(`/auth/sessions/${s.id}`)}>{t('settings.sessionEnd')}</button>}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      </div>
     </section>
   )
 }

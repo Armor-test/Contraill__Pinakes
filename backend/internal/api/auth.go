@@ -181,7 +181,7 @@ func (s *Server) me(w http.ResponseWriter, r *http.Request, u *store.User) {
 
 func (s *Server) startSession(w http.ResponseWriter, r *http.Request, u *store.User) error {
 	tok := auth.NewToken()
-	if err := s.Store.CreateSession(r.Context(), auth.TokenID(tok), u.ID, sessionTTL); err != nil {
+	if err := s.Store.CreateSession(r.Context(), auth.TokenID(tok), u.ID, sessionTTL, r.UserAgent(), s.clientIP(r)); err != nil {
 		return err
 	}
 	s.setSessionCookie(w, tok, int(sessionTTL.Seconds()))
@@ -287,8 +287,7 @@ func (s *Server) confirmPassword(w http.ResponseWriter, r *http.Request, u *stor
 		writeError(w, http.StatusUnauthorized, "invalid_credentials")
 		return
 	}
-	c, _ := r.Cookie(sessionCookie) // present: withUser checked it
-	if err := s.Store.MarkSessionFresh(r.Context(), auth.TokenID(c.Value), time.Now().Add(freshWindow)); err != nil {
+	if err := s.Store.MarkSessionFresh(r.Context(), currentTokenID(r), time.Now().Add(freshWindow)); err != nil {
 		fail(w, r, err)
 		return
 	}
@@ -298,8 +297,7 @@ func (s *Server) confirmPassword(w http.ResponseWriter, r *http.Request, u *stor
 // ownerFresh is ownerOnly plus a password confirmation within freshWindow.
 func (s *Server) ownerFresh(h userHandler) http.HandlerFunc {
 	return s.ownerOnly(func(w http.ResponseWriter, r *http.Request, u *store.User) {
-		c, _ := r.Cookie(sessionCookie)
-		fresh, err := s.Store.SessionFresh(r.Context(), auth.TokenID(c.Value), time.Now())
+		fresh, err := s.Store.SessionFresh(r.Context(), currentTokenID(r), time.Now())
 		if err != nil {
 			fail(w, r, err)
 			return
@@ -310,4 +308,41 @@ func (s *Server) ownerFresh(h userHandler) http.HandlerFunc {
 		}
 		h(w, r, u)
 	})
+}
+
+// currentTokenID is the stored ID of the request's session (withUser checked the cookie).
+func currentTokenID(r *http.Request) string {
+	c, _ := r.Cookie(sessionCookie)
+	return auth.TokenID(c.Value)
+}
+
+func (s *Server) listSessions(w http.ResponseWriter, r *http.Request, u *store.User) {
+	list, err := s.Store.UserSessions(r.Context(), u.ID)
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	cur := currentTokenID(r)
+	for i := range list {
+		list[i].Current = list[i].ID == cur
+	}
+	writeJSON(w, http.StatusOK, list)
+}
+
+func (s *Server) revokeSession(w http.ResponseWriter, r *http.Request, u *store.User) {
+	if err := s.Store.DeleteUserSession(r.Context(), u.ID, r.PathValue("sessionId")); err != nil {
+		fail(w, r, err)
+		return
+	}
+	s.audit(r, u.Username, "auth.session_revoked", u.Username, "")
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) revokeOtherSessions(w http.ResponseWriter, r *http.Request, u *store.User) {
+	if err := s.Store.DeleteOtherSessions(r.Context(), u.ID, currentTokenID(r)); err != nil {
+		fail(w, r, err)
+		return
+	}
+	s.audit(r, u.Username, "auth.sessions_revoked", u.Username, "")
+	w.WriteHeader(http.StatusNoContent)
 }

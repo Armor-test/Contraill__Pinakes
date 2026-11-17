@@ -7,12 +7,16 @@ import (
 
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
+	"go.mongodb.org/mongo-driver/v2/mongo/options"
 )
 
 type session struct {
 	ID        string        `bson:"_id"` // SHA-256 of the cookie token, never the token itself
 	UserID    bson.ObjectID `bson:"userId"`
 	ExpiresAt time.Time     `bson:"expiresAt"` // TTL index removes expired sessions
+	CreatedAt time.Time     `bson:"createdAt,omitempty"`
+	UserAgent string        `bson:"userAgent,omitempty"`
+	IP        string        `bson:"ip,omitempty"`
 	// FreshUntil is set when the user re-entered their password; sensitive
 	// operations (vault, recovery export) require it to be in the future.
 	FreshUntil time.Time `bson:"freshUntil,omitempty"`
@@ -20,8 +24,48 @@ type session struct {
 
 func (s *Store) sessions() *mongo.Collection { return s.DB.Collection("sessions") }
 
-func (s *Store) CreateSession(ctx context.Context, tokenID string, userID bson.ObjectID, ttl time.Duration) error {
-	_, err := s.sessions().InsertOne(ctx, session{ID: tokenID, UserID: userID, ExpiresAt: time.Now().Add(ttl)})
+func (s *Store) CreateSession(ctx context.Context, tokenID string, userID bson.ObjectID, ttl time.Duration, userAgent, ip string) error {
+	if len(userAgent) > 200 {
+		userAgent = userAgent[:200]
+	}
+	now := time.Now().UTC()
+	_, err := s.sessions().InsertOne(ctx, session{ID: tokenID, UserID: userID, ExpiresAt: now.Add(ttl), CreatedAt: now, UserAgent: userAgent, IP: ip})
+	return err
+}
+
+// SessionInfo describes a live session for its owner. ID is the stored
+// SHA-256 of the cookie token, which cannot be used to sign in.
+type SessionInfo struct {
+	ID        string    `bson:"_id" json:"id"`
+	CreatedAt time.Time `bson:"createdAt" json:"createdAt,omitzero"`
+	ExpiresAt time.Time `bson:"expiresAt" json:"expiresAt"`
+	UserAgent string    `bson:"userAgent" json:"userAgent,omitempty"`
+	IP        string    `bson:"ip" json:"ip,omitempty"`
+	Current   bool      `bson:"-" json:"current"`
+}
+
+func (s *Store) UserSessions(ctx context.Context, userID bson.ObjectID) ([]SessionInfo, error) {
+	cur, err := s.sessions().Find(ctx, bson.M{"userId": userID, "expiresAt": bson.M{"$gt": time.Now()}},
+		options.Find().SetSort(bson.M{"createdAt": -1}).SetLimit(100))
+	if err != nil {
+		return nil, err
+	}
+	out := []SessionInfo{}
+	return out, cur.All(ctx, &out)
+}
+
+// DeleteUserSession ends one of the user's sessions; ErrNotFound if it isn't theirs.
+func (s *Store) DeleteUserSession(ctx context.Context, userID bson.ObjectID, tokenID string) error {
+	res, err := s.sessions().DeleteOne(ctx, bson.M{"_id": tokenID, "userId": userID})
+	if err == nil && res.DeletedCount == 0 {
+		return ErrNotFound
+	}
+	return err
+}
+
+// DeleteOtherSessions ends every session of the user except keep.
+func (s *Store) DeleteOtherSessions(ctx context.Context, userID bson.ObjectID, keep string) error {
+	_, err := s.sessions().DeleteMany(ctx, bson.M{"userId": userID, "_id": bson.M{"$ne": keep}})
 	return err
 }
 

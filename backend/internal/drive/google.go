@@ -121,6 +121,21 @@ func (g *Google) Delete(ctx context.Context, id string) error {
 	return mapErr(g.svc.Files.Delete(id).Context(ctx).Do())
 }
 
+func (g *Google) List(ctx context.Context) ([]Object, error) {
+	out := []Object{}
+	// With the drive.file scope this only sees files this OAuth project created.
+	q := fmt.Sprintf("'%s' in parents and trashed = false", g.folderID)
+	err := g.svc.Files.List().Q(q).Spaces("drive").PageSize(1000).Fields("nextPageToken, files(id,name,size,createdTime)").
+		Pages(ctx, func(l *gdrive.FileList) error {
+			for _, f := range l.Files {
+				t, _ := time.Parse(time.RFC3339, f.CreatedTime)
+				out = append(out, Object{ID: f.Id, Name: f.Name, Size: f.Size, Created: t})
+			}
+			return nil
+		})
+	return out, mapErr(err)
+}
+
 func (g *Google) Quota(ctx context.Context) (Quota, error) {
 	about, err := g.svc.About.Get().Fields("storageQuota(limit,usage)").Context(ctx).Do()
 	if err != nil {

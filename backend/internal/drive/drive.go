@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"time"
 )
 
 // Provider errors are provider-agnostic so the pool can map them to account
@@ -55,4 +56,14 @@ type Provider interface {
 	DownloadRange(ctx context.Context, id string, off, n int64) (io.ReadCloser, error)
 	Delete(ctx context.Context, id string) error
 	Quota(ctx context.Context) (Quota, error)
+	// List returns every object in the account's Pinakes folder.
+	List(ctx context.Context) ([]Object, error)
+}
+
+// Object is a file in an account's Pinakes folder.
+type Object struct {
+	ID      string    `json:"id"`
+	Name    string    `json:"name"`
+	Size    int64     `json:"size"`
+	Created time.Time `json:"created"`
 }

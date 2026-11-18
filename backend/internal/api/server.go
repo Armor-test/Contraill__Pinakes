@@ -82,6 +82,8 @@ func (s *Server) Routes() map[string]http.HandlerFunc {
 		"GET /api/v1/admin/notifications":                     s.ownerOnly(s.notifications),
 		"POST /api/v1/admin/notifications/{noticeId}/dismiss": s.ownerOnly(s.dismissNotification),
 		"GET /api/v1/admin/drives/{driveId}/files":            s.ownerOnly(s.driveFiles),
+		"GET /api/v1/admin/drives/{driveId}/reconcile":        s.ownerOnly(s.reconcileDrive),
+		"POST /api/v1/admin/drives/{driveId}/orphans/delete":  s.ownerFresh(s.deleteOrphans),
 
 		"PUT /api/v1/admin/drives/{driveId}/credentials":         s.ownerFresh(s.saveCredentials),
 		"POST /api/v1/admin/drives/{driveId}/credentials/reveal": s.ownerFresh(s.revealCredentials),

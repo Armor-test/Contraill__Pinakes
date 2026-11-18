@@ -327,6 +327,16 @@ paths:
     post:
       operationId: createUpload
       summary: Reserve quota and open an upload session
+      description: |
+        A name already used in the folder is refused at once (409 name_taken). With an
+        Idempotency-Key that matches an open session of yours, that session is returned
+        (with receivedChunks), so a client can resume after a retry or page reload.
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: false
+          schema: { type: string, maxLength: 128 }
+          description: Describes one file (the web UI hashes folder, name, size and modification time)
       requestBody:
         required: true
         content:
@@ -345,6 +355,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Upload" }
         "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
         "413": { $ref: "#/components/responses/Error" }
 
   /api/v1/uploads/{uploadId}:
@@ -651,6 +662,73 @@ paths:
                         name: { type: string }
                         size: { type: integer, format: int64 }
                         owner: { type: string }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /api/v1/admin/drives/{driveId}/reconcile:
+    get:
+      operationId: reconcileDrive
+      summary: Compare the account's Pinakes folder with the database (dry run, Owner)
+      description: |
+        Lists the folder on Drive and classifies every object: in use, queued for deletion,
+        orphaned Pinakes chunk (nothing refers to it), or foreign file (never touched).
+        Also lists chunks the database needs that are missing on Drive.
+      parameters:
+        - { name: driveId, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: Report (lists capped at 200 items; counts complete)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  checkedAt: { type: string, format: date-time }
+                  listed: { type: integer }
+                  referenced: { type: integer }
+                  queued: { type: integer }
+                  missingCount: { type: integer }
+                  missing:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        kind: { type: string, enum: [file, upload] }
+                        id: { type: string }
+                        name: { type: string }
+                        index: { type: integer }
+                  orphanCount: { type: integer }
+                  orphanBytes: { type: integer, format: int64 }
+                  orphans:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id: { type: string }
+                        name: { type: string }
+                        size: { type: integer, format: int64 }
+                        created: { type: string, format: date-time }
+                  deletable: { type: integer, description: Orphans older than the grace period }
+                  foreignCount: { type: integer }
+                  graceHours: { type: integer }
+        "404": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+
+  /api/v1/admin/drives/{driveId}/orphans/delete:
+    post:
+      operationId: deleteOrphans
+      summary: Queue orphaned chunks older than the grace period for deletion (Owner, confirmed)
+      parameters:
+        - { name: driveId, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: Number queued for the garbage collector
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  queued: { type: integer }
+        "403": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
 
   /api/v1/shares:

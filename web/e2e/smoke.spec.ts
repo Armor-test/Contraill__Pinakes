@@ -150,6 +150,7 @@ test('saved sign-in vault and owner notifications', async ({ page }) => {
   await expect(card.getByRole('alert')).toBeVisible()
   await card.getByLabel('Your Pinakes password').fill('e2e owner password')
   await card.getByRole('button', { name: 'Unlock' }).click()
+  await expect(card.getByLabel('Google email')).toHaveValue('pinakes.e2e@gmail.com') // the typed password must not carry over
   await card.getByLabel('Google password').fill('e2e-google-secret')
   await card.getByRole('button', { name: 'Save sign-in' }).click()
   await expect(card.getByRole('button', { name: 'Copy' })).toBeVisible()
@@ -160,6 +161,10 @@ test('saved sign-in vault and owner notifications', async ({ page }) => {
   await card.getByLabel('Your Pinakes password').fill('e2e owner password')
   await card.getByRole('button', { name: 'Unlock' }).click()
   await expect(card.getByLabel('Google password')).toHaveValue('e2e-google-secret')
+
+  // Consistency check: everything on the fake Drive is accounted for.
+  await card.getByRole('button', { name: 'Check files on Drive' }).click()
+  await expect(card.getByText(/chunks in use · 0 waiting for deletion · 0 orphaned · 0 other files/)).toBeVisible()
 
   // With every account paused, the bell reports that nothing can take new files.
   await card.getByRole('button', { name: 'Pause uploads' }).click()

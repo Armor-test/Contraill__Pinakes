@@ -34,7 +34,12 @@ func (s *Server) createUpload(w http.ResponseWriter, r *http.Request, u *store.U
 	if !ok {
 		return
 	}
-	up, err := s.Engine.CreateUpload(r.Context(), u.ID, parent, name, body.Size)
+	key := r.Header.Get("Idempotency-Key")
+	if len(key) > 128 {
+		writeError(w, http.StatusBadRequest, "invalid_key")
+		return
+	}
+	up, err := s.Engine.OpenUpload(r.Context(), u.ID, parent, name, body.Size, key)
 	if err != nil {
 		fail(w, r, err)
 		return

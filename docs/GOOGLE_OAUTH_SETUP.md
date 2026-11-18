@@ -108,3 +108,14 @@ Pinakes stays well below these limits:
 **Recommendation:** don't attach a billing account to the Pinakes Google Cloud project. Without one, Google can't charge you; at worst, requests are refused until the next day.
 
 Pinakes uses each account only for the encrypted data you store there. It does not rotate accounts or spread traffic to get around Google's limits. Each storage account is a normal account that you own and that holds its share of your data.
+
+## Changing the OAuth client later
+
+Pinakes asks for the `drive.file` scope, so an OAuth client can only see the files that **its own Google Cloud project** created. If you replace the client with one from a different project, Drive accounts connected through the old project can't read the chunks they already hold. **Storage pool → Check files on Drive** then reports those chunks as missing.
+
+Before switching projects, do one of these:
+
+- move the data off those accounts first, or
+- keep the old project's client for them.
+
+Changing only the client secret, or the redirect URL within the same project, is safe.

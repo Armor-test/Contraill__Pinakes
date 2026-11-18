@@ -36,9 +36,14 @@ function putChunk(url: string, body: ArrayBuffer, checksum: string, onProgress: 
 const retryable = (e: unknown) =>
   e instanceof ApiError && (e.status === 0 || e.code === 'drive_rate_limited' || [500, 502, 504].includes(e.status))
 
-/** Uploads a file chunk by chunk; network errors and 5xx are retried with backoff. */
+/**
+ * Uploads a file chunk by chunk; network errors and 5xx are retried with backoff.
+ * The session key describes the file, so choosing the same file again after a
+ * failure or page reload resumes where the server stopped.
+ */
 export async function uploadFile(file: File, folderId: string | null, onProgress: (p: Progress) => void, signal: AbortSignal): Promise<Entry> {
-  const up = await api<UploadSession>('POST', '/uploads', { name: file.name, size: file.size, folderId: folderId ?? '' })
+  const key = bytesToHex(sha256(new TextEncoder().encode([folderId ?? '', file.name, file.size, file.lastModified].join('\n'))))
+  const up = await api<UploadSession>('POST', '/uploads', { name: file.name, size: file.size, folderId: folderId ?? '' }, { 'Idempotency-Key': key })
   try {
     const done = new Set(up.receivedChunks)
     let confirmed = 0
@@ -68,8 +73,9 @@ export async function uploadFile(file: File, folderId: string | null, onProgress
     }
     return await api<Entry>('POST', `/uploads/${up.id}/complete`)
   } catch (e) {
-    // Give the reserved quota back; the server's GC would do it after 24 h otherwise.
-    await api('DELETE', `/uploads/${up.id}`).catch(() => {})
+    // Keep the session after connection problems so the upload can resume;
+    // otherwise give the reserved quota back now instead of at expiry (24 h).
+    if (!retryable(e)) await api('DELETE', `/uploads/${up.id}`).catch(() => {})
     throw e
   }
 }

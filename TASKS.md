@@ -43,14 +43,14 @@ Argon2id, session cookies, CSRF, login rate limit, per-user ownership, atomic qu
 - [ ] `pinakes backup` for external/scheduled backups; clean-install DR procedure
 
 ### §8 Crash recovery and reservations
-- [ ] Durable chunk operation records (idempotent); reservation recomputed from live operations
-- [ ] Idempotent upload creation; deterministic restart recovery
-- [ ] DB ↔ Drive reconciliation report (no automatic deletion of ambiguous data)
+- [x] Leaked chunk reservations released at startup (reservations live only for one chunk PUT; single instance) — defect #1 → D-019
+- [x] Crash leftovers are found by listing the Drive folder, not by op records: reconciliation report (in use / queued / orphaned / foreign / missing) — defect #2 → D-019
+- [x] Idempotent upload creation (Idempotency-Key; same session returned with received chunks); same-name refused at creation — defect #4
 
 ### §9 Drain, rebalance, orphans
 - [ ] Draining state, persistent restart-safe jobs, copy → verify → atomic switch → delete
 - [ ] Rebalance dry-run and execution; capacity checks
-- [ ] Orphan detection, dry-run, grace period, Owner-confirmed cleanup
+- [x] Orphan detection, dry-run, 24 h grace period, only Pinakes chunk names, Owner-confirmed (fresh password) cleanup via the GC
 
 ### §11 Security
 - [x] PKCE (S256) for Drive consent
@@ -67,7 +67,9 @@ Argon2id, session cookies, CSRF, login rate limit, per-user ownership, atomic qu
 - [x] Owner unlimited (still bounded by physical capacity); migration for existing owners
 
 ### §14 Browser resume and E2E
-- [ ] Resume after refresh/restart; pause/resume; same-name policy
+- [x] Resume after refresh/restart: choosing the same file again continues the open session (key = folder, name, size, mtime); sessions kept after connection failures
+- [x] Same-name policy: refused when the upload starts (409 name_taken), never overwritten
+- [ ] Pause/resume button in the upload queue
 - [ ] Playwright suite with simulated OAuth (connect, reconnect, wrong account, expired token, vault, drain UI)
 
 ### §15 Deployment
@@ -82,3 +84,4 @@ Argon2id, session cookies, CSRF, login rate limit, per-user ownership, atomic qu
 
 ## Phase B — Raspberry Pi deployment (not started)
 ## Phase C — Owner account and Google configuration (not started)
+- ⚠ The Drive scope is `drive.file`: an OAuth client only sees files its own Cloud project created. Accounts connected through the current project keep needing that project. Switching the Pi to a new project owned by pinakes.auth makes their existing chunks unreadable unless the data is moved off first (drain) or those accounts keep the old client. Decide before switching; the reconciliation report shows such chunks as missing.

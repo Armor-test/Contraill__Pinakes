@@ -7,6 +7,7 @@ import (
 	"io"
 	"strconv"
 	"sync"
+	"time"
 )
 
 type Op string
@@ -16,12 +17,14 @@ const (
 	OpDownload Op = "download"
 	OpDelete   Op = "delete"
 	OpQuota    Op = "quota"
+	OpList     Op = "list"
 )
 
 // FakeDrive is an in-memory Provider with fault injection for tests.
 type FakeDrive struct {
 	mu      sync.Mutex
 	objects map[string][]byte
+	meta    map[string]Object // name and creation time, for List
 	nextID  int
 	limit   int64
 	usage   int64 // bytes used outside Pinakes (simulates a shared Google account)
@@ -35,7 +38,7 @@ type FakeDrive struct {
 }
 
 func NewFakeDrive(limit int64) *FakeDrive {
-	return &FakeDrive{objects: map[string][]byte{}, limit: limit}
+	return &FakeDrive{objects: map[string][]byte{}, meta: map[string]Object{}, limit: limit}
 }
 
 var _ Provider = (*FakeDrive)(nil)
@@ -69,6 +72,7 @@ func (f *FakeDrive) Upload(ctx context.Context, name string, r io.Reader, size i
 	f.nextID++
 	id := "fake-" + strconv.Itoa(f.nextID)
 	f.objects[id] = buf.Bytes()
+	f.meta[id] = Object{ID: id, Name: name, Size: size, Created: time.Now().UTC()}
 	return id, nil
 }
 
@@ -111,7 +115,41 @@ func (f *FakeDrive) Delete(ctx context.Context, id string) error {
 		return ErrNotFound
 	}
 	delete(f.objects, id)
+	delete(f.meta, id)
 	return nil
+}
+
+func (f *FakeDrive) List(ctx context.Context) ([]Object, error) {
+	if err := f.check(ctx, OpList, "", ""); err != nil {
+		return nil, err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := make([]Object, 0, len(f.meta))
+	for _, o := range f.meta {
+		out = append(out, o)
+	}
+	return out, nil
+}
+
+// Put stores an object directly, as if something else had uploaded it (tests:
+// crash leftovers, foreign files). created backdates it.
+func (f *FakeDrive) Put(name string, data []byte, created time.Time) string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.nextID++
+	id := "fake-" + strconv.Itoa(f.nextID)
+	f.objects[id] = data
+	f.meta[id] = Object{ID: id, Name: name, Size: int64(len(data)), Created: created}
+	return id
+}
+
+// Has reports whether an object exists.
+func (f *FakeDrive) Has(id string) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	_, ok := f.objects[id]
+	return ok
 }
 
 func (f *FakeDrive) Quota(ctx context.Context) (Quota, error) {
@@ -141,6 +179,7 @@ func (f *FakeDrive) Corrupt(id string, offset int) {
 func (f *FakeDrive) Remove(id string) {
 	f.mu.Lock()
 	delete(f.objects, id)
+	delete(f.meta, id)
 	f.mu.Unlock()
 }
 

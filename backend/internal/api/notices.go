@@ -2,6 +2,7 @@ package api
 
 import (
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/Contraill/Pinakes/backend/internal/store"
@@ -98,4 +99,49 @@ func (s *Server) driveFiles(w http.ResponseWriter, r *http.Request, _ *store.Use
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"files": files, "total": total, "uploadsInProgress": uploads})
+}
+
+// reconcileDrive compares the account's Pinakes folder with the database
+// (dry run). Missing chunks also raise a dashboard notice.
+func (s *Server) reconcileDrive(w http.ResponseWriter, r *http.Request, _ *store.User) {
+	id, ok := pathID(w, r, "driveId")
+	if !ok {
+		return
+	}
+	d, err := s.Store.Drive(r.Context(), id)
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	rep, err := s.Engine.Reconcile(r.Context(), id)
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	if rep.MissingCount > 0 {
+		_ = s.Store.RaiseNotice(r.Context(), "missing_chunks", "danger", d.Email)
+	}
+	writeJSON(w, http.StatusOK, rep)
+}
+
+// deleteOrphans queues the account's orphans older than the grace period for
+// deletion; it needs a fresh password confirmation and is audited.
+func (s *Server) deleteOrphans(w http.ResponseWriter, r *http.Request, owner *store.User) {
+	id, ok := pathID(w, r, "driveId")
+	if !ok {
+		return
+	}
+	if _, err := s.Store.Drive(r.Context(), id); err != nil {
+		fail(w, r, err)
+		return
+	}
+	n, err := s.Engine.QueueOrphans(r.Context(), id)
+	if n > 0 {
+		s.audit(r, owner.Username, "drive.orphans_queued", id.Hex(), strconv.Itoa(n))
+	}
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]int{"queued": n})
 }

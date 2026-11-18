@@ -77,8 +77,14 @@ func (s *Store) ensureIndexes(ctx context.Context) error {
 		},
 		"oauth_states": {{Keys: bson.D{{Key: "expiresAt", Value: 1}}, Options: options.Index().SetExpireAfterSeconds(0)}},
 		"usage":        {{Keys: bson.D{{Key: "expireAt", Value: 1}}, Options: options.Index().SetExpireAfterSeconds(0)}},
-		"uploads":      {{Keys: bson.D{{Key: "expiresAt", Value: 1}}}, {Keys: bson.D{{Key: "ownerId", Value: 1}}}},
-		"garbage":      {{Keys: bson.D{{Key: "queuedAt", Value: 1}}}},
+		"uploads": {
+			{Keys: bson.D{{Key: "expiresAt", Value: 1}}},
+			{Keys: bson.D{{Key: "ownerId", Value: 1}}},
+			{Keys: bson.D{{Key: "chunks.driveId", Value: 1}}},
+			{Keys: bson.D{{Key: "ownerId", Value: 1}, {Key: "idemKey", Value: 1}}, Options: options.Index().SetName("idem_key_unique").SetUnique(true).
+				SetPartialFilterExpression(bson.M{"idemKey": bson.M{"$type": "string"}})},
+		},
+		"garbage": {{Keys: bson.D{{Key: "queuedAt", Value: 1}}}},
 		"shares": {
 			{Keys: bson.D{{Key: "slug", Value: 1}}, Options: options.Index().SetUnique(true)},
 			{Keys: bson.D{{Key: "ownerId", Value: 1}, {Key: "createdAt", Value: -1}}},

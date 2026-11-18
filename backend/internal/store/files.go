@@ -51,8 +51,11 @@ type Upload struct {
 	DEK        []byte         `bson:"dek" json:"-"`
 	Chunks     []ChunkRef     `bson:"chunks" json:"-"`
 	Status     UploadStatus   `bson:"status" json:"status"`
-	CreatedAt  time.Time      `bson:"createdAt" json:"createdAt"`
-	ExpiresAt  time.Time      `bson:"expiresAt" json:"expiresAt"`
+	// IdemKey lets a client re-create the same upload (retry, page reload) and
+	// get the open session back instead of a second one.
+	IdemKey   string    `bson:"idemKey,omitempty" json:"-"`
+	CreatedAt time.Time `bson:"createdAt" json:"createdAt"`
+	ExpiresAt time.Time `bson:"expiresAt" json:"expiresAt"`
 }
 
 // Received lists stored chunk indexes, for clients resuming an upload.
@@ -87,14 +90,93 @@ func (s *Store) tx(ctx context.Context, fn func(ctx context.Context) error) erro
 }
 
 // CreateUpload reserves the owner's quota and opens the session atomically.
-func (s *Store) CreateUpload(ctx context.Context, u *Upload) error {
-	return s.tx(ctx, func(ctx context.Context) error {
+// A name already taken in the folder is refused now rather than after the
+// whole file was sent. With an IdemKey that matches an open session of the
+// same owner, that session is returned instead (resumed reports true).
+func (s *Store) CreateUpload(ctx context.Context, u *Upload) (resumed *Upload, err error) {
+	if u.IdemKey != "" {
+		if prev, err := s.uploadByKey(ctx, u.OwnerID, u.IdemKey); err == nil {
+			return prev, nil
+		}
+	}
+	err = s.tx(ctx, func(ctx context.Context) error {
+		n, err := s.entries().CountDocuments(ctx, bson.M{"ownerId": u.OwnerID, "parentId": u.ParentID, "name": u.Name})
+		if err != nil {
+			return err
+		}
+		if n > 0 {
+			return ErrNameTaken
+		}
 		if err := s.ReserveQuota(ctx, u.OwnerID, u.Size); err != nil {
 			return err
 		}
-		_, err := s.uploads().InsertOne(ctx, u)
+		_, err = s.uploads().InsertOne(ctx, u)
 		return err
 	})
+	if mongo.IsDuplicateKeyError(err) && u.IdemKey != "" { // a concurrent identical request won
+		return s.uploadByKey(ctx, u.OwnerID, u.IdemKey)
+	}
+	return nil, err
+}
+
+func (s *Store) uploadByKey(ctx context.Context, owner bson.ObjectID, key string) (*Upload, error) {
+	var u Upload
+	err := s.uploads().FindOne(ctx, bson.M{"ownerId": owner, "idemKey": key}).Decode(&u)
+	if errors.Is(err, mongo.ErrNoDocuments) {
+		return nil, ErrNotFound
+	}
+	return &u, err
+}
+
+// ObjectRef says what holds a Drive object: a file's chunk, an unfinished
+// upload's chunk, or a pending deletion.
+type ObjectRef struct {
+	Kind   string        `bson:"kind" json:"kind"` // file | upload | garbage
+	ID     bson.ObjectID `bson:"id" json:"id"`
+	Name   string        `bson:"name" json:"name"`
+	Index  int           `bson:"index" json:"index"`
+	Object string        `bson:"objectId" json:"-"`
+}
+
+// DriveObjectRefs returns every reference to objects on the account, keyed
+// by Drive object ID.
+func (s *Store) DriveObjectRefs(ctx context.Context, driveID bson.ObjectID) (map[string]ObjectRef, error) {
+	out := map[string]ObjectRef{}
+	for _, src := range []struct{ coll, kind, field string }{
+		{"entries", "file", "manifest.chunks"}, {"uploads", "upload", "chunks"},
+	} {
+		cur, err := s.DB.Collection(src.coll).Aggregate(ctx, bson.A{
+			bson.M{"$match": bson.M{src.field + ".driveId": driveID}},
+			bson.M{"$unwind": "$" + src.field},
+			bson.M{"$match": bson.M{src.field + ".driveId": driveID}},
+			bson.M{"$project": bson.M{"_id": 0, "kind": src.kind, "id": "$_id", "name": 1,
+				"index": "$" + src.field + ".index", "objectId": "$" + src.field + ".objectId"}},
+		})
+		if err != nil {
+			return nil, err
+		}
+		var refs []ObjectRef
+		if err := cur.All(ctx, &refs); err != nil {
+			return nil, err
+		}
+		for _, r := range refs {
+			out[r.Object] = r
+		}
+	}
+	cur, err := s.garbage().Find(ctx, bson.M{"driveId": driveID})
+	if err != nil {
+		return nil, err
+	}
+	var gs []Garbage
+	if err := cur.All(ctx, &gs); err != nil {
+		return nil, err
+	}
+	for _, g := range gs {
+		if _, ok := out[g.ObjectID]; !ok {
+			out[g.ObjectID] = ObjectRef{Kind: "garbage", ID: g.ID, Name: g.Reason, Object: g.ObjectID}
+		}
+	}
+	return out, nil
 }
 
 func (s *Store) Upload(ctx context.Context, owner, id bson.ObjectID) (*Upload, error) {

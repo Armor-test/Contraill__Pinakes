@@ -21,6 +21,7 @@ const (
 	costRead     = 5   // about.get
 	costWrite    = 50  // files.create (upload), files.delete
 	costDownload = 200 // files.get with alt=media
+	costList     = 100 // files.list (per page; see guarded.List)
 )
 
 // ErrEgressLimit means today's download volume reached the configured cap
@@ -321,6 +322,19 @@ func (gp *guarded) Quota(ctx context.Context) (drive.Quota, error) {
 		return err
 	})
 	return q, err
+}
+
+// List charges one page; the provider pages internally. shortcut: a folder of
+// n objects costs 100*ceil(n/1000) units, negligible next to the limits.
+func (gp *guarded) List(ctx context.Context) ([]drive.Object, error) {
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+	var out []drive.Object
+	err := gp.call(ctx, costList, true, func(ctx context.Context) (err error) {
+		out, err = gp.p.List(ctx)
+		return err
+	})
+	return out, err
 }
 
 // --- Daily egress budget ------------------------------------------------------

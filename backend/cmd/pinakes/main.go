@@ -237,6 +237,12 @@ func run() error {
 	if err := st.EnsureKeyCheck(connectCtx, master.Check()); err != nil {
 		return fmt.Errorf("%w (%s)", err, keyPath)
 	}
+	// A crash mid-upload leaves its chunk reservation behind; nothing is in flight yet.
+	if n, err := st.ResetDriveReservations(connectCtx); err != nil {
+		return err
+	} else if n > 0 {
+		slog.Warn("released chunk reservations left by an interrupted run", "accounts", n)
+	}
 
 	a := api.New(cfg, st)
 	a.Keys = master

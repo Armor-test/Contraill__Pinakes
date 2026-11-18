@@ -280,6 +280,18 @@ func (s *Store) ReserveOnDrive(ctx context.Context, id bson.ObjectID, n int64, n
 
 // ReleaseOnDrive ends a reservation; stored bytes stay counted until Google's
 // usage figure catches up at the next quota refresh.
+// ResetDriveReservations clears per-chunk reservations left by a process that
+// stopped mid-upload. Reservations only live as long as a chunk PUT, so at
+// startup (Pinakes runs as a single instance) none can be legitimate. It
+// returns how many accounts had a leftover.
+func (s *Store) ResetDriveReservations(ctx context.Context) (int64, error) {
+	res, err := s.drives().UpdateMany(ctx, bson.M{"reservedBytes": bson.M{"$ne": 0}}, bson.M{"$set": bson.M{"reservedBytes": 0}})
+	if err != nil {
+		return 0, err
+	}
+	return res.ModifiedCount, nil
+}
+
 func (s *Store) ReleaseOnDrive(ctx context.Context, id bson.ObjectID, n int64, stored bool) error {
 	set := bson.M{"reservedBytes": bson.M{"$subtract": bson.A{"$reservedBytes", n}}}
 	if stored {

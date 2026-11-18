@@ -99,12 +99,13 @@ function Vault({ d, onChange }: { d: DriveAccount; onChange: () => void }) {
     <div className="vault">
       <p className="muted">{t('pool.signinNote')}</p>
       {!unlocked ? (
-        <form className="row" onSubmit={unlock}>
+        <form key="unlock" className="row" onSubmit={unlock}>
           <input name="password" type="password" required autoFocus autoComplete="current-password" placeholder={t('pool.signinOwnerPassword')} aria-label={t('pool.signinOwnerPassword')} />
           <button className="btn">{t('pool.signinUnlock')}</button>
         </form>
       ) : (
-        <form className="vault-form" onSubmit={save}>
+        // Distinct keys: reusing the unlock form's input would carry the typed Pinakes password into this form.
+        <form key="edit" className="vault-form" onSubmit={save}>
           <input name="email" defaultValue={email} placeholder={t('pool.signinEmail')} aria-label={t('pool.signinEmail')} autoComplete="off" />
           <div className="row">
             <input name="password" type="text" defaultValue={shown?.password} placeholder={t('pool.signinPassword')} aria-label={t('pool.signinPassword')} autoComplete="off" spellCheck={false} />
@@ -127,6 +128,74 @@ function Vault({ d, onChange }: { d: DriveAccount; onChange: () => void }) {
         </form>
       )}
       {error && <p role="alert">{error}</p>}
+    </div>
+  )
+}
+
+type Reconciliation = {
+  referenced: number
+  queued: number
+  missingCount: number
+  missing: { kind: string; name: string; index: number }[]
+  orphanCount: number
+  orphanBytes: number
+  deletable: number
+  foreignCount: number
+  graceHours: number
+}
+
+/** Compares the account's Drive folder with the database; deleting orphans needs the password again. */
+function Consistency({ driveId }: { driveId: string }) {
+  const { t } = useI18n()
+  const [rep, setRep] = useState<Reconciliation | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [msg, setMsg] = useState('')
+  const check = async () => {
+    setBusy(true)
+    setMsg('')
+    try {
+      setRep(await api<Reconciliation>('GET', `/admin/drives/${driveId}/reconcile`))
+    } catch (e) {
+      setMsg(errorText(e, t))
+    } finally {
+      setBusy(false)
+    }
+  }
+  const clean = async (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault()
+    const password = new FormData(e.currentTarget).get('password')
+    try {
+      await api('POST', '/auth/confirm', { password })
+      const { queued } = await api<{ queued: number }>('POST', `/admin/drives/${driveId}/orphans/delete`)
+      setMsg(t('pool.orphansQueued', { n: String(queued) }))
+      setRep(null)
+    } catch (err) {
+      setMsg(errorText(err, t))
+    }
+  }
+  return (
+    <div className="consistency">
+      <button className="btn ghost" disabled={busy} onClick={check}>{busy ? t('pool.checking') : t('pool.check')}</button>
+      {rep && (
+        <div>
+          <p className="muted">
+            {t('pool.checkSummary', { used: String(rep.referenced), queued: String(rep.queued), orphans: String(rep.orphanCount), foreign: String(rep.foreignCount) })}
+          </p>
+          {rep.missingCount > 0 && (
+            <p className="notice" role="alert">
+              {t('pool.missing', { n: String(rep.missingCount) })} {rep.missing.slice(0, 5).map((m) => m.name).join(', ')}
+            </p>
+          )}
+          {rep.orphanCount > rep.deletable && <p className="muted">{t('pool.orphansYoung', { n: String(rep.orphanCount - rep.deletable), h: String(rep.graceHours) })}</p>}
+          {rep.deletable > 0 && (
+            <form key="orphans" className="row" onSubmit={clean}>
+              <input name="password" type="password" required autoComplete="current-password" placeholder={t('pool.signinOwnerPassword')} aria-label={t('pool.signinOwnerPassword')} />
+              <button className="btn danger">{t('pool.orphansDelete', { n: String(rep.deletable), size: formatBytes(rep.orphanBytes) })}</button>
+            </form>
+          )}
+        </div>
+      )}
+      {msg && <p role="status">{msg}</p>}
     </div>
   )
 }
@@ -197,6 +266,7 @@ function DriveCard({ d, vault, onChange, onError }: { d: DriveAccount; vault: bo
       </dl>
       {d.status === 'AUTH_REQUIRED' && <p className="notice" role="alert">{t('pool.authHelp')}</p>}
       <AffectedFiles driveId={d.id} objects={d.objects} />
+      {d.auth === 'OK' && <Consistency driveId={d.id} />}
       <div className="drive-actions">
         {vault && <Vault d={d} onChange={onChange} />}
         <div className="drive-actions push">

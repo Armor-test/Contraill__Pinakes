@@ -217,3 +217,16 @@ D-006'daki setup token tamamen kaldırıldı: kod, yapılandırma, arayüz, belg
 - **Kullanım.** UI bilgiyi yalnız onaydan sonra gösterir ve kopyalama sağlar. "Google girişini aç" düğmesi accounts.google.com'u e-posta önceden seçili olarak açar. Parola Google'a hiçbir yolla otomatik gönderilmez; kullanıcı yapıştırır.
 - **Yedek.** `drive_credentials` kurtarma paketine master key ile mühürlü hâliyle girer. Paketin kendisi passphrase ile ayrıca şifrelenir; geri yüklemede aynı master key geldiği için açılabilir.
 - Kasa yalnız Drive hesaplarının Google giriş bilgileri içindir. Pi'nin yönetici parolası gibi sunucu sırları buraya konmaz.
+
+## D-019 — Çökme kurtarma: rezervasyon sıfırlama, listeleme ile mutabakat, idempotent yükleme (2026-11-18)
+
+- **Rezervasyonlar (kusur #1).** Sürücü rezervasyonu yalnız tek bir chunk PUT'u boyunca yaşar. Pinakes tek örnek çalıştığı için açılışta uçuşta hiçbir işlem olamaz; `reservedBytes` sıfırlanır ve sıfırlanan hesap sayısı loglanır. Kullanıcı kota rezervasyonları upload belgelerine bağlıdır, yeniden başlatmada geçerli kalır ve dokunulmaz. Kalıcı işlem kayıtları (op log) bilinçli olarak eklenmedi: aynı sorunu daha fazla yazma ve daha fazla durumla çözerdi.
+- **Yetimler (kusur #2).** Çökme, Drive yüklemesi ile `AddChunk` arasında kalırsa nesne izsiz kalır. Bunun yerine Provider'a `List` eklendi. Mutabakat, klasördeki her nesneyi şu sınıflara ayırır:
+  - kullanımda (dosya veya yarım upload),
+  - silme kuyruğunda,
+  - sahipsiz Pinakes parçası (`<24 hex>-<6 rakam>.pnk`),
+  - yabancı dosya (hiçbir zaman silinmez).
+
+  Ayrıca DB'de olup Drive'da olmayan parçaları "eksik" olarak raporlar. Referanslar listelemeden önce okunur; arada kaydedilen nesne genç kalır ve 24 saatlik grace süresiyle korunur. Silme yalnız Owner'ın taze parola onayıyla, GC kuyruğu üzerinden yapılır ve denetim kaydına yazılır. Eksik parça bulunursa panoya bildirim düşer.
+- **Yükleme oluşturma (kusur #4).** `Idempotency-Key` aynı sahibin açık oturumunu döndürür; aynı anahtarla farklı ad, boyut veya klasör 409 alır. Web istemcisinin anahtarı klasör, ad, boyut ve mtime'dan türetilir, böylece sayfa yenilendikten sonra aynı dosya seçilince yükleme kaldığı yerden devam eder. Bağlantı hatasında oturum silinmez; süresi 24 saatte dolar. Aynı ad, upload başlarken reddedilir: üzerine yazılmaz, otomatik yeniden adlandırılmaz.
+- **drive.file sonucu.** Bir OAuth istemcisi yalnız kendi projesinin oluşturduğu dosyaları görür. Proje değiştirmek eski parçaları "eksik" yapar. Faz C'de karar verilmeli (TASKS).

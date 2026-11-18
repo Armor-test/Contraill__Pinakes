@@ -238,6 +238,14 @@ func chunkLen(size int64, index int) int64 {
 }
 
 func (e *Engine) CreateUpload(ctx context.Context, owner bson.ObjectID, parent *bson.ObjectID, name string, size int64) (*store.Upload, error) {
+	return e.OpenUpload(ctx, owner, parent, name, size, "")
+}
+
+// OpenUpload creates an upload session. A non-empty key that matches an open
+// session of this owner returns that session (with its received chunks), so a
+// client can resume after a retry or page reload; the key must then describe
+// the same file.
+func (e *Engine) OpenUpload(ctx context.Context, owner bson.ObjectID, parent *bson.ObjectID, name string, size int64, key string) (*store.Upload, error) {
 	if size < 0 {
 		return nil, ErrChunkSize
 	}
@@ -256,9 +264,20 @@ func (e *Engine) CreateUpload(ctx context.Context, owner bson.ObjectID, parent *
 		ID: id, OwnerID: owner, ParentID: parent, Name: name, Size: size,
 		ChunkCount: chunkCount(size), Format: format.Version,
 		DEK:    e.Keys.Seal(keys.PurposeDEK, id.Hex(), format.NewKey()),
-		Chunks: []store.ChunkRef{}, Status: store.UploadOpen, CreatedAt: now, ExpiresAt: now.Add(UploadTTL),
+		Chunks: []store.ChunkRef{}, Status: store.UploadOpen, CreatedAt: now, ExpiresAt: now.Add(UploadTTL), IdemKey: key,
 	}
-	return u, e.Store.CreateUpload(ctx, u)
+	prev, err := e.Store.CreateUpload(ctx, u)
+	if err != nil || prev == nil {
+		return u, err
+	}
+	if prev.Name != name || prev.Size != size || !sameParent(prev.ParentID, parent) {
+		return nil, store.ErrChunkConflict
+	}
+	return prev, nil
+}
+
+func sameParent(a, b *bson.ObjectID) bool {
+	return a == nil && b == nil || a != nil && b != nil && *a == *b
 }
 
 var sha256Hex = regexp.MustCompile(`^[0-9a-f]{64}$`)

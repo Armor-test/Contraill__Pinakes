@@ -12,7 +12,7 @@ The first account becomes the **owner**. There is no setup token, CLI step or in
 
 - Manage users: open or close self-registration (closed by default), disable accounts, set quotas and reset passwords.
 - Connect Google Drive accounts in **Storage pool** ([GOOGLE_OAUTH_SETUP.md](GOOGLE_OAUTH_SETUP.md)).
-- Download encrypted recovery bundles ([RECOVERY.md](RECOVERY.md)).
+- Download encrypted recovery bundles ([BACKUP_AND_RECOVERY.md](BACKUP_AND_RECOVERY.md)).
 
 The owner has **no quota limit**: they can store as much as the storage pool physically holds. Space reserved by other users' running uploads stays theirs.
 

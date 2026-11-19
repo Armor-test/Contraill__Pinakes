@@ -141,7 +141,7 @@ Master key'in HMAC parmak izi DB'de saklanır. Sunucu farklı bir anahtarla baş
 - Doğrulama:
   - Otomatik test: dosyalar yüklenir, biri silinir, export alınır, DB ve veri dizini kaybedilir, restore edilir ve yeni bir engine dosyaları birebir okur. Silinmiş dosya geri gelmez, ikinci restore reddedilir.
   - Pi'de container tatbikatı: export, `down -v`, taze yığın, `compose run app restore`, eski parolayla giriş 200.
-- Prosedür `docs/RECOVERY.md`'de.
+- Prosedür `docs/BACKUP_AND_RECOVERY.md`'de.
 
 ## D-013 — MongoDB kimlik doğrulaması (2026-11-12)
 
@@ -230,3 +230,21 @@ D-006'daki setup token tamamen kaldırıldı: kod, yapılandırma, arayüz, belg
   Ayrıca DB'de olup Drive'da olmayan parçaları "eksik" olarak raporlar. Referanslar listelemeden önce okunur; arada kaydedilen nesne genç kalır ve 24 saatlik grace süresiyle korunur. Silme yalnız Owner'ın taze parola onayıyla, GC kuyruğu üzerinden yapılır ve denetim kaydına yazılır. Eksik parça bulunursa panoya bildirim düşer.
 - **Yükleme oluşturma (kusur #4).** `Idempotency-Key` aynı sahibin açık oturumunu döndürür; aynı anahtarla farklı ad, boyut veya klasör 409 alır. Web istemcisinin anahtarı klasör, ad, boyut ve mtime'dan türetilir, böylece sayfa yenilendikten sonra aynı dosya seçilince yükleme kaldığı yerden devam eder. Bağlantı hatasında oturum silinmez; süresi 24 saatte dolar. Aynı ad, upload başlarken reddedilir: üzerine yazılmaz, otomatik yeniden adlandırılmaz.
 - **drive.file sonucu.** Bir OAuth istemcisi yalnız kendi projesinin oluşturduğu dosyaları görür. Proje değiştirmek eski parçaları "eksik" yapar. Faz C'de karar verilmeli (TASKS).
+
+## D-020 — Kurtarma paketi v2 ve çökmeye dayanıklı geri yükleme (2026-11-19)
+
+- **Snapshot.** Dışa aktarım `snapshot` read concern'lü tek bir oturumla okunur. Tamamlanan bir upload (entry + kota, tek transaction) pakete ya tamamen girer ya hiç girmez. Bu, Mongo'nun varsayılan 5 dakikalık snapshot geçmişiyle sınırlıdır; ev sunucusu ölçeğinde yeterli.
+- **Paket v2.** Format kimliği aynı kaldı (`pinakes-recovery/v1`), `version: 2` eklendi. Paket şunları taşır:
+  - koleksiyon başına SHA-256 (belgeler `_id` sırasıyla, satır sonlu) ve sayı,
+  - uygulanmış migration listesi.
+
+  v1 paketleri sağlama toplamı olmadan geri yüklenir.
+- **Uyumluluk.** Pakette bu sürümün bilmediği bir migration varsa paket daha yeni bir sürümden gelmiştir; geri yükleme reddedilir. Daha eski paketler `ReapplyMigrations` ile güncellenir.
+- **Çökmeye dayanıklılık.** Geri yükleme önce `restore_state` koleksiyonuna paketin hash'ini içeren bir işaretçi yazar. İşaretçi duruyorsa:
+  - uygulama açılmaz (`ErrInterrupted`),
+  - aynı paketle yeniden çalıştırma yalnız dışa aktarılan koleksiyonları temizleyip baştan yükler,
+  - farklı bir paket reddedilir.
+
+  Mongo transaction'ı bilinçli olarak kullanılmadı: büyük veride yaşam süresi sınırına takılır, işaretçi yöntemi takılmaz.
+- **Kuru çalıştırma.** `restore --dry-run` paketi tamamen doğrular (format, anahtar, sağlama toplamları, belge ayrıştırma, uyumluluk, hedefin boş olması) ve hiçbir şey yazmaz.
+- **`pinakes backup`.** Şifreli paketi stdout'a yazar. Passphrase ortam değişkeninden okunur, cron ile `docker exec --env-file` üzerinden çalıştırılır ve denetim kaydına yazılır.

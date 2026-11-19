@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -40,8 +41,15 @@ func main() {
 		}
 		return
 	}
+	if len(os.Args) > 1 && os.Args[1] == "backup" {
+		if err := backup(); err != nil {
+			fmt.Fprintln(os.Stderr, "backup failed:", err)
+			os.Exit(1)
+		}
+		return
+	}
 	if len(os.Args) > 1 && os.Args[1] == "restore" {
-		if err := restore(); err != nil {
+		if err := restore(slices.Contains(os.Args[2:], "--dry-run")); err != nil {
 			fmt.Fprintln(os.Stderr, "restore failed:", err)
 			os.Exit(1)
 		}
@@ -124,28 +132,85 @@ func resetPassword(args []string) error {
 	return nil
 }
 
-// restore loads an encrypted recovery bundle (stdin) into the configured, empty
-// database and installs its master key in PINAKES_DATA_DIR.
-func restore() error {
-	plain, err := openBundle()
-	if err != nil {
-		return err
-	}
+// connectCLI opens the configured database for a subcommand.
+func connectCLI(ctx context.Context) (*store.Store, config.Config, error) {
 	cfg, err := config.FromEnv()
 	if err != nil {
-		return err
+		return nil, cfg, err
+	}
+	mongoURI, err := cfg.MongoConnURI()
+	if err != nil {
+		return nil, cfg, err
+	}
+	st, err := store.Connect(ctx, mongoURI, cfg.MongoDB)
+	return st, cfg, err
+}
+
+// backup writes an encrypted recovery bundle to stdout, for scheduled
+// backups: `docker exec --env-file backup.env pinakes /pinakes backup > file`.
+// The passphrase comes from PINAKES_RECOVERY_PASSPHRASE.
+func backup() error {
+	pass := os.Getenv("PINAKES_RECOVERY_PASSPHRASE")
+	if len([]rune(pass)) < 12 {
+		return errors.New("set PINAKES_RECOVERY_PASSPHRASE (at least 12 characters)")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
-	mongoURI, err := cfg.MongoConnURI()
-	if err != nil {
-		return err
-	}
-	st, err := store.Connect(ctx, mongoURI, cfg.MongoDB)
+	st, cfg, err := connectCLI(ctx)
 	if err != nil {
 		return err
 	}
 	defer st.Close(context.Background())
+	b, err := os.ReadFile(filepath.Join(cfg.DataDir, "master.key"))
+	if err != nil {
+		return fmt.Errorf("master key: %w", err)
+	}
+	master, err := keys.Parse(strings.TrimSpace(string(b)))
+	if err != nil {
+		return err
+	}
+	if err := st.EnsureKeyCheck(ctx, master.Check()); err != nil {
+		return err
+	}
+	plain, err := recovery.Export(ctx, st, master)
+	if err != nil {
+		return err
+	}
+	env, err := keys.SealPassphrase(pass, plain)
+	if err != nil {
+		return err
+	}
+	if err := json.NewEncoder(os.Stdout).Encode(env); err != nil {
+		return err
+	}
+	st.Audit(ctx, store.AuditEvent{Actor: "cli", Action: "recovery.backup"})
+	return nil
+}
+
+// restore loads an encrypted recovery bundle (stdin) into the configured, empty
+// database and installs its master key in PINAKES_DATA_DIR. With --dry-run it
+// only validates the bundle against this version and the database.
+func restore(dryRun bool) error {
+	plain, err := openBundle()
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
+	defer cancel()
+	st, cfg, err := connectCLI(ctx)
+	if err != nil {
+		return err
+	}
+	defer st.Close(context.Background())
+	if dryRun {
+		p, err := recovery.Check(ctx, st, plain)
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(os.Stderr, "bundle v%d from %s is valid; would restore %v into %q (resume of an interrupted restore: %v)\n",
+			p.Version, p.CreatedAt.Format(time.RFC3339), p.Counts, cfg.MongoDB, p.Resume)
+		return nil
+	}
 	counts, err := recovery.Restore(ctx, st, plain, cfg.DataDir)
 	if err != nil {
 		return err
@@ -233,6 +298,9 @@ func run() error {
 	}
 	if created {
 		slog.Warn("created a new master key; without it stored files cannot be decrypted. Download a recovery bundle (Settings) and keep it offline", "path", keyPath)
+	}
+	if err := recovery.CheckStartup(connectCtx, st); err != nil {
+		return err
 	}
 	if err := st.EnsureKeyCheck(connectCtx, master.Check()); err != nil {
 		return fmt.Errorf("%w (%s)", err, keyPath)

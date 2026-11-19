@@ -38,9 +38,10 @@ Argon2id, session cookies, CSRF, login rate limit, per-user ownership, atomic qu
 - [x] Opt-in setting (existing users migrated on); fresh Owner password confirmation (5 min, per session) for save/reveal/delete and recovery export; copy; Google sign-in link (opens Google, never submits the password); sealed vault included in recovery bundles → D-018
 
 ### §7 Recovery snapshot and restore
-- [ ] Snapshot-consistent export, versioned, per-collection checksums, includes vault and settings
-- [ ] Restore dry-run, idempotent and crash-safe restore, compatibility checks
-- [ ] `pinakes backup` for external/scheduled backups; clean-install DR procedure
+- [x] Snapshot-consistent export (snapshot read concern), bundle v2 with per-collection SHA-256 and counts, migration list; vault and settings included — defect #5 → D-020
+- [x] `restore --dry-run`; compatibility check (unknown migration → refuse); interrupted restore marked, app refuses to start, same bundle retries from scratch, other bundles refused
+- [x] `pinakes backup` (stdout, passphrase from env) for cron; docs/BACKUP_AND_RECOVERY.md with scheduled backups and clean-install procedure
+- [ ] Clean-install DR drill on the Pi (Phase B)
 
 ### §8 Crash recovery and reservations
 - [x] Leaked chunk reservations released at startup (reservations live only for one chunk PUT; single instance) — defect #1 → D-019

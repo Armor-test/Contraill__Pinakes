@@ -207,3 +207,7 @@ label.check { display: inline-flex; align-items: center; gap: 8px; cursor: point
 .affected ul { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 2px; max-height: 160px; overflow: auto; font-size: 12.5px; }
 .affected .name { overflow-wrap: anywhere; }
 details summary { cursor: pointer; font-size: 12.5px; }
+
+.page-head .actions { position: relative; }
+.popover { position: absolute; right: 0; top: 44px; width: min(380px, 90vw); z-index: 10; box-shadow: 0 12px 32px rgb(0 0 0 / 40%); }
+.job .row { margin-top: 10px; }

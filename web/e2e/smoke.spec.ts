@@ -176,3 +176,36 @@ test('saved sign-in vault and owner notifications', async ({ page }) => {
   await card.getByRole('button', { name: 'Resume uploads' }).click()
   await expect(card.getByText('healthy')).toBeVisible()
 })
+
+test('moving data off an account keeps files readable', async ({ page }) => {
+  await signIn(page)
+  const nav = (name: string) => page.getByRole('link', { name, exact: true })
+  const source = page.locator('article.drive', { hasText: 'fake-drive@pinakes.invalid' })
+  const target = page.locator('article.drive', { hasText: 'pinakes.e2e@gmail.com' })
+  const content = Buffer.from(Array.from({ length: 300_000 }, (_, i) => (i * 7) % 251))
+
+  // Make the new file land on the account that will be drained.
+  await nav('Storage pool').click()
+  await target.getByRole('button', { name: 'Pause uploads' }).click()
+  await expect(target.getByText('disabled')).toBeVisible()
+  await nav('Files').click()
+  await page.locator('input[type=file]').setInputFiles({ name: 'drain-me.bin', mimeType: 'application/octet-stream', buffer: content })
+  await expect(page.getByRole('cell', { name: 'drain-me.bin' })).toBeVisible({ timeout: 30_000 })
+  await nav('Storage pool').click()
+  await target.getByRole('button', { name: 'Resume uploads' }).click()
+  await expect(target.getByText('healthy')).toBeVisible()
+
+  await source.getByRole('button', { name: 'Move data off' }).click()
+  await expect(source.getByText(/move to the other accounts/)).toBeVisible()
+  await source.getByRole('button', { name: 'Start moving' }).click()
+  const job = page.locator('section.job')
+  await expect(job.getByRole('heading', { name: 'Moving data off fake-drive@pinakes.invalid' })).toBeVisible()
+  await expect(job.getByText('done', { exact: true })).toBeVisible({ timeout: 60_000 })
+  await expect(source.getByText('draining')).toBeVisible()
+
+  const files = await (await page.request.get('/api/v1/files')).json()
+  const id = files.find((f: { name: string }) => f.name === 'drain-me.bin').id
+  const res = await page.request.get(`/api/v1/files/${id}/content`)
+  expect(res.status()).toBe(200)
+  expect(Buffer.compare(await res.body(), content)).toBe(0)
+})

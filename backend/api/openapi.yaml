@@ -731,6 +731,97 @@ paths:
         "403": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
 
+  /api/v1/admin/drives/{driveId}/drain:
+    get:
+      operationId: drainPlan
+      summary: What moving everything off this account involves (dry run, Owner)
+      parameters:
+        - { name: driveId, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: Plan
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  files: { type: integer }
+                  chunks: { type: integer }
+                  bytes: { type: integer, format: int64 }
+                  unfinishedUploads: { type: integer, description: The drain waits for these }
+                  freeElsewhere: { type: integer, format: int64, description: "-1: an account without a limit" }
+                  enough: { type: boolean }
+        "404": { $ref: "#/components/responses/Error" }
+    post:
+      operationId: startDrain
+      summary: Stop new chunks on this account and move its data to the others (Owner)
+      description: Chunks are copied without decryption, checked against Google's MD5, switched atomically, and the originals deleted by the GC.
+      parameters:
+        - { name: driveId, in: path, required: true, schema: { type: string } }
+      responses:
+        "201":
+          description: Job started
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Job" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+
+  /api/v1/admin/rebalance:
+    get:
+      operationId: rebalancePlan
+      summary: Bytes to move off each over-filled account (dry run, Owner)
+      responses:
+        "200":
+          description: Plan
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  averageFill: { type: number }
+                  fills: { type: object, additionalProperties: { type: number } }
+                  move: { type: object, additionalProperties: { type: integer, format: int64 } }
+                  bytes: { type: integer, format: int64 }
+    post:
+      operationId: startRebalance
+      summary: Start moving data from over-filled accounts to the others (Owner)
+      responses:
+        "201":
+          description: Job started
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Job" }
+        "409": { $ref: "#/components/responses/Error" }
+
+  /api/v1/admin/jobs:
+    get:
+      operationId: listJobs
+      summary: Recent storage jobs, newest first (Owner)
+      responses:
+        "200":
+          description: Jobs
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/Job" }
+
+  /api/v1/admin/jobs/{jobId}/{action}:
+    post:
+      operationId: jobAction
+      summary: Pause, resume or cancel the active job (Owner); cancelling a drain puts the account back into use
+      parameters:
+        - { name: jobId, in: path, required: true, schema: { type: string } }
+        - { name: action, in: path, required: true, schema: { type: string, enum: [pause, resume, cancel] } }
+      responses:
+        "200":
+          description: Updated job
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Job" }
+        "404": { $ref: "#/components/responses/Error" }
+
   /api/v1/shares:
     get:
       operationId: listShares
@@ -957,6 +1048,32 @@ components:
         cipher: { type: string, enum: [aes-256-gcm] }
         nonce: { type: string, format: byte }
         data: { type: string, format: byte }
+    Job:
+      type: object
+      required: [id, kind, state, moved, movedBytes, failures]
+      properties:
+        id: { type: string }
+        kind: { type: string, enum: [drain, rebalance] }
+        driveId: { type: string }
+        plan: { type: object, additionalProperties: { type: integer, format: int64 } }
+        done: { type: object, additionalProperties: { type: integer, format: int64 } }
+        state: { type: string, enum: [RUNNING, PAUSED, DONE, CANCELLED] }
+        total: { type: integer }
+        moved: { type: integer }
+        movedBytes: { type: integer, format: int64 }
+        failures:
+          type: array
+          items:
+            type: object
+            properties:
+              fileId: { type: string }
+              name: { type: string }
+              index: { type: integer }
+              error: { type: string }
+        waiting: { type: string, description: "no_space | egress_limit | unfinished_uploads | auth_required | unavailable | rate_limited" }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+        finishedAt: { type: string, format: date-time }
     OpMetrics:
       type: object
       properties:

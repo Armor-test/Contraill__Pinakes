@@ -82,11 +82,17 @@ func fill(d *store.DriveAccount, n int64) float64 {
 // upload slot and room for encSize bytes, and reserves that space atomically.
 // release must be called with whether the chunk was kept.
 func (e *Engine) place(ctx context.Context, encSize int64) (bson.ObjectID, drive.Provider, func(stored bool), error) {
+	return e.placeExcept(ctx, encSize, bson.ObjectID{})
+}
+
+// placeExcept is place without one account (the source of a move).
+func (e *Engine) placeExcept(ctx context.Context, encSize int64, except bson.ObjectID) (bson.ObjectID, drive.Provider, func(stored bool), error) {
 	now := time.Now()
 	cands, err := e.Store.PlacementCandidates(ctx, now)
 	if err != nil {
 		return bson.ObjectID{}, nil, nil, err
 	}
+	cands = slices.DeleteFunc(cands, func(d store.DriveAccount) bool { return d.ID == except })
 	if len(cands) == 0 {
 		return bson.ObjectID{}, nil, nil, e.whyNoCandidates(ctx)
 	}

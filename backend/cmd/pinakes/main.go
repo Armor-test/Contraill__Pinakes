@@ -336,6 +336,7 @@ func run() error {
 	}
 	a.Engine = &storage.Engine{Store: st, Keys: master, Drives: drives, Limits: storage.Limits{DailyEgressBytes: cfg.DailyEgressBytes}}
 	go a.Engine.RunGC(ctx, 5*time.Minute)
+	go a.Engine.RunJobs(ctx, 30*time.Second)
 
 	srv := &http.Server{
 		Addr:              cfg.Addr,

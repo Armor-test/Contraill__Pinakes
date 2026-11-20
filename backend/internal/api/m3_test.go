@@ -11,6 +11,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Contraill/Pinakes/backend/internal/drive"
+	"github.com/Contraill/Pinakes/backend/internal/storage"
+	"github.com/Contraill/Pinakes/backend/internal/store"
 	"go.mongodb.org/mongo-driver/v2/bson"
 )
 
@@ -304,5 +307,58 @@ func TestPasswordLengthChangeAndReset(t *testing.T) {
 	owner.must(404, "POST", "/api/v1/admin/users/"+bson.NewObjectID().Hex()+"/reset-password", nil)
 	if _, b := owner.raw("GET", "/api/v1/admin/audit", nil, nil); !bytes.Contains(b, []byte(`"password.reset"`)) || bytes.Contains(b, []byte(temp)) {
 		t.Fatal("reset must be audited without recording the password")
+	}
+}
+
+func TestDrainAndJobControl(t *testing.T) {
+	e := newEnv(t)
+	owner := e.owner()
+	alice, _ := e.user(owner, "alice")
+	id := uploadSmall(t, owner, "a.txt", []byte("moved, still readable"))
+	src := drives(t, owner)[0].ID.Hex()
+	owner.must(409, "POST", "/api/v1/admin/drives/"+src+"/drain", nil) // nowhere to move the data
+
+	acc := &store.DriveAccount{ID: bson.NewObjectID(), Email: "second@example.com"}
+	if err := e.api.Store.CreateDrive(context.Background(), acc); err != nil {
+		t.Fatal(err)
+	}
+	e.api.Engine.Drives.(*storage.StaticPool).Providers[acc.ID] = drive.NewFakeDrive(0)
+	if p := owner.must(200, "GET", "/api/v1/admin/drives/"+src+"/drain", nil); p["enough"] != true || p["files"] != float64(1) {
+		t.Fatalf("plan: %v", p)
+	}
+	alice.must(403, "POST", "/api/v1/admin/drives/"+src+"/drain", nil)
+	j := owner.must(201, "POST", "/api/v1/admin/drives/"+src+"/drain", nil)
+	jobPath := "/api/v1/admin/jobs/" + j["id"].(string)
+	owner.must(409, "POST", "/api/v1/admin/drives/"+acc.ID.Hex()+"/drain", nil) // one job at a time
+	if got := owner.must(200, "POST", jobPath+"/pause", nil); got["state"] != "PAUSED" {
+		t.Fatalf("pause: %v", got)
+	}
+	owner.must(404, "POST", jobPath+"/explode", nil)
+	owner.must(200, "POST", jobPath+"/resume", nil)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go e.api.Engine.RunJobs(ctx, 20*time.Millisecond)
+	deadline := time.Now().Add(15 * time.Second)
+	for {
+		var jobs []map[string]any
+		_, b := owner.raw("GET", "/api/v1/admin/jobs", nil, nil)
+		_ = json.Unmarshal(b, &jobs)
+		if len(jobs) > 0 && jobs[0]["state"] == "DONE" {
+			if jobs[0]["moved"] != float64(1) {
+				t.Fatalf("job: %v", jobs[0])
+			}
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("drain did not finish: %s", b)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if code, b := owner.raw("GET", "/api/v1/files/"+id+"/content", nil, nil); code != 200 || string(b) != "moved, still readable" {
+		t.Fatalf("download after drain: %d %q", code, b)
+	}
+	if ds := drives(t, owner); ds[0].Status != store.StatusDraining && ds[1].Status != store.StatusDraining {
+		t.Fatalf("source must stay draining: %+v", ds)
 	}
 }

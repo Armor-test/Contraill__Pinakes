@@ -88,6 +88,7 @@ func (m *OpMetrics) observe(cost int, err error, took time.Duration) {
 
 type guards struct {
 	once     sync.Once
+	wake     chan struct{} // RunJobs wake-ups
 	limits   Limits
 	project  *rate.Limiter
 	mu       sync.Mutex
@@ -102,6 +103,7 @@ func (e *Engine) g() *guards {
 		e.guard.project = rate.NewLimiter(rate.Limit(e.guard.limits.ProjectUnitsPerMin/60), 20_000)
 		e.guard.accounts = map[bson.ObjectID]*accountState{}
 		e.guard.started = time.Now()
+		e.guard.wake = make(chan struct{}, 1)
 	})
 	return &e.guard
 }
@@ -322,6 +324,17 @@ func (gp *guarded) Quota(ctx context.Context) (drive.Quota, error) {
 		return err
 	})
 	return q, err
+}
+
+func (gp *guarded) MD5(ctx context.Context, id string) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	var sum string
+	err := gp.call(ctx, costRead, true, func(ctx context.Context) (err error) {
+		sum, err = gp.p.MD5(ctx, id)
+		return err
+	})
+	return sum, err
 }
 
 // List charges one page; the provider pages internally. shortcut: a folder of

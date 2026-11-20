@@ -84,6 +84,12 @@ func (s *Server) Routes() map[string]http.HandlerFunc {
 		"GET /api/v1/admin/drives/{driveId}/files":            s.ownerOnly(s.driveFiles),
 		"GET /api/v1/admin/drives/{driveId}/reconcile":        s.ownerOnly(s.reconcileDrive),
 		"POST /api/v1/admin/drives/{driveId}/orphans/delete":  s.ownerFresh(s.deleteOrphans),
+		"GET /api/v1/admin/drives/{driveId}/drain":            s.ownerOnly(s.drainPlan),
+		"POST /api/v1/admin/drives/{driveId}/drain":           s.ownerOnly(s.startDrain),
+		"GET /api/v1/admin/rebalance":                         s.ownerOnly(s.rebalancePlan),
+		"POST /api/v1/admin/rebalance":                        s.ownerOnly(s.startRebalance),
+		"GET /api/v1/admin/jobs":                              s.ownerOnly(s.listJobs),
+		"POST /api/v1/admin/jobs/{jobId}/{action}":            s.ownerOnly(s.jobAction),
 
 		"PUT /api/v1/admin/drives/{driveId}/credentials":         s.ownerFresh(s.saveCredentials),
 		"POST /api/v1/admin/drives/{driveId}/credentials/reveal": s.ownerFresh(s.revealCredentials),
@@ -163,6 +169,12 @@ func fail(w http.ResponseWriter, r *http.Request, err error) {
 		writeError(w, http.StatusConflict, "email_taken")
 	case errors.Is(err, store.ErrOwnerExists):
 		writeError(w, http.StatusConflict, "owner_exists")
+	case errors.Is(err, store.ErrJobActive):
+		writeError(w, http.StatusConflict, "job_active")
+	case errors.Is(err, storage.ErrNoSpace):
+		writeError(w, http.StatusConflict, "no_space")
+	case errors.Is(err, storage.ErrBalanced):
+		writeError(w, http.StatusConflict, "balanced")
 	case errors.Is(err, store.ErrNameTaken):
 		writeError(w, http.StatusConflict, "name_taken")
 	case errors.Is(err, store.ErrFolderNotEmpty):

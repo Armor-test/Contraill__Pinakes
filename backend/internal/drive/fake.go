@@ -3,6 +3,8 @@ package drive
 import (
 	"bytes"
 	"context"
+	"crypto/md5"
+	"encoding/hex"
 	"fmt"
 	"io"
 	"strconv"
@@ -117,6 +119,20 @@ func (f *FakeDrive) Delete(ctx context.Context, id string) error {
 	delete(f.objects, id)
 	delete(f.meta, id)
 	return nil
+}
+
+func (f *FakeDrive) MD5(ctx context.Context, id string) (string, error) {
+	if err := f.check(ctx, OpQuota, id, ""); err != nil {
+		return "", err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	b, ok := f.objects[id]
+	if !ok {
+		return "", ErrNotFound
+	}
+	sum := md5.Sum(b)
+	return hex.EncodeToString(sum[:]), nil
 }
 
 func (f *FakeDrive) List(ctx context.Context) ([]Object, error) {

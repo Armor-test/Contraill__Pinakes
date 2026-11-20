@@ -58,6 +58,8 @@ type Provider interface {
 	Quota(ctx context.Context) (Quota, error)
 	// List returns every object in the account's Pinakes folder.
 	List(ctx context.Context) ([]Object, error)
+	// MD5 returns the hex MD5 the provider computed over the stored object.
+	MD5(ctx context.Context, id string) (string, error)
 }
 
 // Object is a file in an account's Pinakes folder.

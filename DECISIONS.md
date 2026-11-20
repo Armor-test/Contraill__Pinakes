@@ -248,3 +248,11 @@ D-006'daki setup token tamamen kaldırıldı: kod, yapılandırma, arayüz, belg
   Mongo transaction'ı bilinçli olarak kullanılmadı: büyük veride yaşam süresi sınırına takılır, işaretçi yöntemi takılmaz.
 - **Kuru çalıştırma.** `restore --dry-run` paketi tamamen doğrular (format, anahtar, sağlama toplamları, belge ayrıştırma, uyumluluk, hedefin boş olması) ve hiçbir şey yazmaz.
 - **`pinakes backup`.** Şifreli paketi stdout'a yazar. Passphrase ortam değişkeninden okunur, cron ile `docker exec --env-file` üzerinden çalıştırılır ve denetim kaydına yazılır.
+
+## D-021 — Boşaltma ve yeniden dengeleme işleri (2026-11-20)
+
+- **İş modeli.** `jobs` koleksiyonunda en fazla bir aktif iş bulunur (`active: true` üzerinde benzersiz kısmi indeks). İlerleme her parçadan sonra kaydedilir: kaynak başına imleç, taşınan sayısı/bayt ve başarısızlık listesi. Yeniden başlatmada iş aynı yerden devam eder.
+- **Taşıma adımı.** Şifreli parça çözülmeden kopyalanır; AAD dosya ve indeksi bağlar, hesabı bağlamaz. Doğrulama Google'ın kopya için hesapladığı MD5 ile yapılır, bu yüzden yeniden indirmeye ve ek egress'e gerek kalmaz. Geçiş tek transaction'dır: manifest güncellenir, hedef sayaçları artırılır ve eski nesne GC kuyruğuna (`EncSize` ile) eklenir; kaynak sayaçları GC silince düşer. Dosya silinmiş ya da parça değişmişse kopya atılır. Çökmede kopya yetim kalır ve mutabakat onu bulur.
+- **Bitiş kuralı (boşaltma).** İş, şu koşullar birlikte sağlanınca biter: bir geçişte hiçbir şey taşınmamış olmalı, geçiş başında kaynakta yarım upload bulunmamalı ve geçiş sonunda da bulunmamalı. Kaynak DRAINING olduğu için geçiş sırasında oraya yeni parça yazılamaz. Owner hesabı yeniden kullanıma alırsa iş kendini iptal eder.
+- **Bekleme.** Yer yoksa, egress sınırı dolmuşsa, yetki gerekiyorsa, Google'a ulaşılamıyorsa veya yarım upload varsa iş başarısız olmaz, `waiting` alanıyla bekler. Kalıcı hatalar (örneğin Google'da olmayan parça) listelenir ve atlanır.
+- **Dengeleme.** Plan başta hesaplanır: ortalama doluluğun 5 puan üstündeki her hesaptan, ortalamaya inecek kadar bayt taşınır. Bu bayt, hesabın kendi Pinakes baytlarıyla sınırlıdır. Kota raporu gecikmeli olduğu için plan iş boyunca sabit kalır; aksi hâlde aşırı taşıma olurdu. Hedef, mevcut yerleşim kuralıyla (en düşük öngörülen doluluk) seçilir.

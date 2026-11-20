@@ -47,6 +47,30 @@ Google only returns to `https://` addresses or `http://localhost`. On a LAN or T
 
 If an account can never be reconnected (for example it was deleted at Google), the files with chunks on it cannot be recovered unless another copy exists. Pinakes doesn't hide this: those files stay marked unavailable.
 
+## Moving data off an account
+
+To retire an account, or before switching OAuth projects, select **Move data off** on its card. Pinakes first shows how many files and bytes will move and how much room the other accounts have. Starting the move puts the account into *Draining*: from then on it takes no new chunks, and a job at the top of **Storage pool** copies its chunks to the other accounts.
+
+For each chunk, the job:
+
+1. copies the encrypted chunk as it is, without decrypting it,
+2. compares it with the MD5 that Google computed for the copy,
+3. switches the file to the copy in a single database transaction,
+4. leaves the old chunk to the garbage collector.
+
+If the server stops partway through, the job continues from where it was after the restart, and every file stays readable throughout. A copy left behind by a crash is found by **Check files on Drive**.
+
+The job waits rather than fails in these cases:
+
+- the other accounts are full,
+- today's download limit is reached,
+- an account needs reconnecting,
+- unfinished uploads still have chunks on this account.
+
+Chunks that can't be moved at all, such as chunks already missing at Google, are listed in the job. **Pause**, **Resume** and **Stop** control the job. Stopping a drain puts the account back into use, and chunks already moved stay where they are.
+
+**Rebalance** (in the page header) moves data from accounts that are more than 5 percentage points fuller than the pool average onto the others. It shows the amount first. Only one job runs at a time.
+
 ## Removing an account
 
-**Disconnect** (×) is available only once an account holds no Pinakes data. It deletes the empty `Pinakes` folder and revokes the grant at Google.
+**Disconnect** (×) is available only once an account holds no Pinakes data: drain it first, and wait for the garbage collector to delete the moved chunks, which runs every few minutes. Disconnecting deletes the empty `Pinakes` folder and revokes the grant at Google.

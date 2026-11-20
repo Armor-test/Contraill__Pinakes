@@ -70,6 +70,8 @@ func (s *Store) ensureIndexes(ctx context.Context) error {
 			{Keys: bson.D{{Key: "manifest.chunks.driveId", Value: 1}}}, // affected files, drain, reconcile
 		},
 		"notices": {{Keys: bson.D{{Key: "kind", Value: 1}, {Key: "subject", Value: 1}, {Key: "dismissed", Value: 1}}}},
+		"jobs": {{Keys: bson.D{{Key: "active", Value: 1}}, Options: options.Index().SetName("one_active_job").SetUnique(true).
+			SetPartialFilterExpression(bson.M{"active": true})}},
 		"drives": {
 			{Keys: bson.D{{Key: "email", Value: 1}}, Options: options.Index().SetUnique(true)},
 			{Keys: bson.D{{Key: "googleId", Value: 1}}, Options: options.Index().SetName("google_id_unique").SetUnique(true).

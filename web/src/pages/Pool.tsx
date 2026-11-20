@@ -132,6 +132,123 @@ function Vault({ d, onChange }: { d: DriveAccount; onChange: () => void }) {
   )
 }
 
+export type Job = {
+  id: string
+  kind: 'drain' | 'rebalance'
+  driveId?: string
+  plan?: Record<string, number>
+  state: 'RUNNING' | 'PAUSED' | 'DONE' | 'CANCELLED'
+  total: number
+  moved: number
+  movedBytes: number
+  failures: { name: string; index: number; error: string }[]
+  waiting?: string
+  finishedAt?: string
+}
+
+const isActive = (j?: Job | null) => j?.state === 'RUNNING' || j?.state === 'PAUSED'
+
+/** Progress of the current (or just finished) drain or rebalance, with its controls. */
+function JobCard({ job, drives, onChange }: { job: Job; drives: DriveAccount[]; onChange: () => void }) {
+  const { t } = useI18n()
+  const email = drives.find((d) => d.id === job.driveId)?.email ?? ''
+  const planned = job.kind === 'drain' ? 0 : Object.values(job.plan ?? {}).reduce((a, b) => a + b, 0)
+  const pct = job.kind === 'drain' ? (job.total ? (job.moved / job.total) * 100 : 100) : planned ? (job.movedBytes / planned) * 100 : 100
+  const act = (action: string) => api('POST', `/admin/jobs/${job.id}/${action}`).then(onChange, () => {})
+  return (
+    <section className="card job" aria-live="polite">
+      <div className="card-head">
+        <h2>{job.kind === 'drain' ? t('job.drain', { email }) : t('job.rebalance')}</h2>
+        <span className={`pill ${job.state === 'DONE' ? 'ok' : job.state === 'RUNNING' ? 'info' : ''}`}>{t(`job.state.${job.state}` as Key)}</span>
+      </div>
+      <Bar label={t('job.progress', { moved: String(job.moved), bytes: formatBytes(job.movedBytes) })} value={Math.min(100, pct)} tone="ok" />
+      {job.waiting && isActive(job) && <p className="notice">{t(`job.waiting.${job.waiting}` as Key)}</p>}
+      {job.failures.length > 0 && (
+        <details>
+          <summary className="link">{t('job.failures', { n: String(job.failures.length) })}</summary>
+          <ul className="affected">{job.failures.map((f, i) => <li key={i}>{f.name} #{f.index} · <span className="mono muted">{f.error}</span></li>)}</ul>
+        </details>
+      )}
+      {isActive(job) && (
+        <div className="row">
+          {job.state === 'RUNNING' ? (
+            <button className="btn ghost" onClick={() => act('pause')}>{t('job.pause')}</button>
+          ) : (
+            <button className="btn ghost" onClick={() => act('resume')}>{t('job.resume')}</button>
+          )}
+          <button className="btn ghost danger" onClick={() => act('cancel')}>{t('job.cancel')}</button>
+        </div>
+      )}
+    </section>
+  )
+}
+
+type DrainPlan = { files: number; bytes: number; unfinishedUploads: number; freeElsewhere: number; enough: boolean }
+
+/** "Move data off": shows the plan first, then starts the drain. */
+function Drain({ d, onChange }: { d: DriveAccount; onChange: () => void }) {
+  const { t } = useI18n()
+  const [plan, setPlan] = useState<DrainPlan | null>(null)
+  const [error, setError] = useState('')
+  const load = () => api<DrainPlan>('GET', `/admin/drives/${d.id}/drain`).then(setPlan, (e) => setError(errorText(e, t)))
+  const start = () =>
+    api('POST', `/admin/drives/${d.id}/drain`).then(
+      () => {
+        setPlan(null)
+        onChange()
+      },
+      (e) => setError(errorText(e, t)),
+    )
+  if (!plan) {
+    return (
+      <>
+        <button className="btn ghost" onClick={load}>{t('pool.drain')}</button>
+        {error && <p role="alert">{error}</p>}
+      </>
+    )
+  }
+  const free = plan.freeElsewhere < 0 ? t('unlimited') : formatBytes(plan.freeElsewhere)
+  return (
+    <div className="vault">
+      <p className="muted">{t('pool.drainPlan', { files: String(plan.files), bytes: formatBytes(plan.bytes), free })}</p>
+      {plan.unfinishedUploads > 0 && <p className="muted">{t('pool.drainUploads', { n: String(plan.unfinishedUploads) })}</p>}
+      {!plan.enough && <p role="alert">{t('err.no_space')}</p>}
+      <div className="row">
+        <button className="btn primary" disabled={!plan.enough} onClick={start}>{t('pool.drainStart')}</button>
+        <button className="btn ghost" onClick={() => setPlan(null)}>{t('files.cancel')}</button>
+      </div>
+      {error && <p role="alert">{error}</p>}
+    </div>
+  )
+}
+
+/** Pool-wide rebalance: plan first, then start. */
+function Rebalance({ disabled, onChange }: { disabled: boolean; onChange: () => void }) {
+  const { t } = useI18n()
+  const [plan, setPlan] = useState<{ bytes: number; averageFill: number } | null>(null)
+  const [error, setError] = useState('')
+  const load = () => api<{ bytes: number; averageFill: number }>('GET', '/admin/rebalance').then(setPlan, (e) => setError(errorText(e, t)))
+  return (
+    <>
+      <button className="btn ghost" disabled={disabled} onClick={load}>{t('pool.rebalance')}</button>
+      {plan && (
+        <div className="popover card" role="dialog" aria-label={t('pool.rebalance')}>
+          <p>{plan.bytes > 0 ? t('pool.rebalancePlan', { bytes: formatBytes(plan.bytes), avg: String(Math.round(plan.averageFill * 100)) }) : t('err.balanced')}</p>
+          <div className="row">
+            {plan.bytes > 0 && (
+              <button className="btn primary" onClick={() => api('POST', '/admin/rebalance').then(() => { setPlan(null); onChange() }, (e) => setError(errorText(e, t)))}>
+                {t('pool.rebalanceStart')}
+              </button>
+            )}
+            <button className="btn ghost" onClick={() => setPlan(null)}>{t('files.cancel')}</button>
+          </div>
+          {error && <p role="alert">{error}</p>}
+        </div>
+      )}
+    </>
+  )
+}
+
 type Reconciliation = {
   referenced: number
   queued: number
@@ -224,7 +341,7 @@ function AffectedFiles({ driveId, objects }: { driveId: string; objects: number 
   )
 }
 
-function DriveCard({ d, vault, onChange, onError }: { d: DriveAccount; vault: boolean; onChange: () => void; onError: (s: string) => void }) {
+function DriveCard({ d, vault, busy, onChange, onError }: { d: DriveAccount; vault: boolean; busy: boolean; onChange: () => void; onError: (s: string) => void }) {
   const { t, lang } = useI18n()
   const fmt = new Intl.DateTimeFormat(lang, { dateStyle: 'short', timeStyle: 'short' })
   const when = (iso?: string) => (iso ? fmt.format(new Date(iso)) : t('pool.never'))
@@ -270,9 +387,10 @@ function DriveCard({ d, vault, onChange, onError }: { d: DriveAccount; vault: bo
       <div className="drive-actions">
         {vault && <Vault d={d} onChange={onChange} />}
         <div className="drive-actions push">
+          {d.objects > 0 && d.storage !== 'DRAINING' && !busy && <Drain d={d} onChange={onChange} />}
           {d.status === 'AUTH_REQUIRED' ? (
             <button className="btn primary" onClick={() => connect(onError, t, d.id)}>{t('pool.reconnect')}</button>
-          ) : (
+          ) : d.storage === 'DRAINING' ? null : (
             <button className="btn ghost" onClick={() => act(() => api('PATCH', `/admin/drives/${d.id}`, { disabled: d.storage !== 'DISABLED' }))}>
               {d.storage === 'DISABLED' ? t('pool.resume') : t('pool.pause')}
             </button>
@@ -346,6 +464,22 @@ export function Pool() {
     api<DriveAccount[]>('GET', '/admin/drives').then(setDrives, (e) => setError(errorText(e, t)))
   }, [t, version])
 
+  // The latest job; polled while one is active so progress and counters move.
+  const [job, setJob] = useState<Job | null>(null)
+  useEffect(() => {
+    api<Job[]>('GET', '/admin/jobs').then((js) => {
+      const j = js[0]
+      // Show the running job, or one that finished within the last hour.
+      setJob(j && (isActive(j) || (j.finishedAt && Date.now() - Date.parse(j.finishedAt) < 60 * 60_000)) ? j : null)
+    }, () => {})
+  }, [version])
+  const active = isActive(job)
+  useEffect(() => {
+    if (!active) return
+    const timer = setInterval(() => setVersion((v) => v + 1), 3000)
+    return () => clearInterval(timer)
+  }, [active])
+
   const needsTunnel = location.protocol === 'http:' && location.hostname !== 'localhost' && location.hostname !== '127.0.0.1'
 
   return (
@@ -356,6 +490,7 @@ export function Pool() {
           <p>{t('pool.sub')}</p>
         </div>
         <div className="actions">
+          {drives && drives.length > 1 && <Rebalance disabled={active} onChange={() => setVersion((v) => v + 1)} />}
           <button className="btn primary" onClick={() => connect(setError, t)}>
             <Icon name="plus" />
             {t('pool.connect')}
@@ -372,12 +507,13 @@ export function Pool() {
       {needsTunnel && <p className="notice">{t('pool.localhost')}</p>}
       {error && <p role="alert">{error}</p>}
       {drives && drives.length === 0 && <div className="card empty">{t('pool.empty')}</div>}
+      {job && drives && <JobCard job={job} drives={drives} onChange={() => setVersion((v) => v + 1)} />}
       {drives && drives.length > 0 && <UsageCard />}
       {drives && drives.length > 0 && (
         <section className="card">
           <div className="drives">
             {drives.map((d) => (
-              <DriveCard key={d.id} d={d} vault={vault} onChange={() => setVersion((v) => v + 1)} onError={setError} />
+              <DriveCard key={d.id} d={d} vault={vault} busy={active} onChange={() => setVersion((v) => v + 1)} onError={setError} />
             ))}
           </div>
           <div className="legend">

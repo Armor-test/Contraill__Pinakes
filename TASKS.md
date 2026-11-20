@@ -49,8 +49,8 @@ Argon2id, session cookies, CSRF, login rate limit, per-user ownership, atomic qu
 - [x] Idempotent upload creation (Idempotency-Key; same session returned with received chunks); same-name refused at creation — defect #4
 
 ### §9 Drain, rebalance, orphans
-- [ ] Draining state, persistent restart-safe jobs, copy → verify → atomic switch → delete
-- [ ] Rebalance dry-run and execution; capacity checks
+- [x] Draining state, persistent restart-safe jobs (one active), copy (no decryption) → verify (Google MD5) → atomic switch → delete via GC; waits on no space / egress / auth / unfinished uploads; failures listed → D-021
+- [x] Rebalance dry-run (per-account plan to the pool average, 5-point tolerance) and execution; capacity checks before a drain
 - [x] Orphan detection, dry-run, 24 h grace period, only Pinakes chunk names, Owner-confirmed (fresh password) cleanup via the GC
 
 ### §11 Security
@@ -71,7 +71,7 @@ Argon2id, session cookies, CSRF, login rate limit, per-user ownership, atomic qu
 - [x] Resume after refresh/restart: choosing the same file again continues the open session (key = folder, name, size, mtime); sessions kept after connection failures
 - [x] Same-name policy: refused when the upload starts (409 name_taken), never overwritten
 - [ ] Pause/resume button in the upload queue
-- [ ] Playwright suite with simulated OAuth (connect, reconnect, wrong account, expired token, vault, drain UI)
+- [x] Playwright: first registration, upload/Range/share, connect, revoked grant, wrong account, reconnect, vault, notifications, consistency check, drain with byte-exact download
 
 ### §15 Deployment
 - [x] Log rotation and hardening (see §11)

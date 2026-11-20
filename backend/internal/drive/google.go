@@ -121,6 +121,14 @@ func (g *Google) Delete(ctx context.Context, id string) error {
 	return mapErr(g.svc.Files.Delete(id).Context(ctx).Do())
 }
 
+func (g *Google) MD5(ctx context.Context, id string) (string, error) {
+	f, err := g.svc.Files.Get(id).Fields("md5Checksum").Context(ctx).Do()
+	if err != nil {
+		return "", mapErr(err)
+	}
+	return f.Md5Checksum, nil
+}
+
 func (g *Google) List(ctx context.Context) ([]Object, error) {
 	out := []Object{}
 	// With the drive.file scope this only sees files this OAuth project created.

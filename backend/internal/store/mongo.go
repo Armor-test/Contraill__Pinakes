@@ -67,7 +67,8 @@ func (s *Store) ensureIndexes(ctx context.Context) error {
 		"entries": {
 			{Keys: bson.D{{Key: "ownerId", Value: 1}, {Key: "parentId", Value: 1}, {Key: "name", Value: 1}},
 				Options: options.Index().SetUnique(true)},
-			{Keys: bson.D{{Key: "manifest.chunks.driveId", Value: 1}}}, // affected files, drain, reconcile
+			// Affected files, reconciliation, and the drain scan (driveId equality, _id range and order).
+			{Keys: bson.D{{Key: "manifest.chunks.driveId", Value: 1}, {Key: "_id", Value: 1}}},
 		},
 		"notices": {{Keys: bson.D{{Key: "kind", Value: 1}, {Key: "subject", Value: 1}, {Key: "dismissed", Value: 1}}}},
 		"jobs": {{Keys: bson.D{{Key: "active", Value: 1}}, Options: options.Index().SetName("one_active_job").SetUnique(true).
@@ -86,7 +87,7 @@ func (s *Store) ensureIndexes(ctx context.Context) error {
 			{Keys: bson.D{{Key: "ownerId", Value: 1}, {Key: "idemKey", Value: 1}}, Options: options.Index().SetName("idem_key_unique").SetUnique(true).
 				SetPartialFilterExpression(bson.M{"idemKey": bson.M{"$type": "string"}})},
 		},
-		"garbage": {{Keys: bson.D{{Key: "queuedAt", Value: 1}}}},
+		"garbage": {{Keys: bson.D{{Key: "queuedAt", Value: 1}}}, {Keys: bson.D{{Key: "driveId", Value: 1}}}},
 		"shares": {
 			{Keys: bson.D{{Key: "slug", Value: 1}}, Options: options.Index().SetUnique(true)},
 			{Keys: bson.D{{Key: "ownerId", Value: 1}, {Key: "createdAt", Value: -1}}},

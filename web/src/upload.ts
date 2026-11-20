@@ -11,9 +11,11 @@ function hashHex(buf: ArrayBuffer): string {
   return bytesToHex(sha256(new Uint8Array(buf)))
 }
 
-function putChunk(url: string, body: ArrayBuffer, checksum: string, onProgress: (sent: number) => void): Promise<void> {
+function putChunk(url: string, body: ArrayBuffer, checksum: string, onProgress: (sent: number) => void, signal: AbortSignal): Promise<void> {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest()
+    signal.addEventListener('abort', () => xhr.abort(), { once: true })
+    xhr.onabort = () => reject(new DOMException('aborted', 'AbortError'))
     xhr.open('PUT', url)
     xhr.setRequestHeader('X-Chunk-SHA256', checksum)
     xhr.upload.onprogress = (e) => onProgress(e.loaded)
@@ -41,9 +43,16 @@ const retryable = (e: unknown) =>
  * The session key describes the file, so choosing the same file again after a
  * failure or page reload resumes where the server stopped.
  */
-export async function uploadFile(file: File, folderId: string | null, onProgress: (p: Progress) => void, signal: AbortSignal): Promise<Entry> {
+export async function uploadFile(
+  file: File,
+  folderId: string | null,
+  onProgress: (p: Progress) => void,
+  signal: AbortSignal,
+  onSession?: (uploadId: string) => void,
+): Promise<Entry> {
   const key = bytesToHex(sha256(new TextEncoder().encode([folderId ?? '', file.name, file.size, file.lastModified].join('\n'))))
   const up = await api<UploadSession>('POST', '/uploads', { name: file.name, size: file.size, folderId: folderId ?? '' }, { 'Idempotency-Key': key })
+  onSession?.(up.id)
   try {
     const done = new Set(up.receivedChunks)
     let confirmed = 0
@@ -61,7 +70,7 @@ export async function uploadFile(file: File, folderId: string | null, onProgress
         try {
           await putChunk(`/api/v1/uploads/${up.id}/chunks/${i}`, buf, checksum, (sent) =>
             onProgress({ sent: confirmed + sent, total: file.size }),
-          )
+          signal)
           break
         } catch (e) {
           if (!retryable(e) || attempt >= 4) throw e
@@ -73,9 +82,10 @@ export async function uploadFile(file: File, folderId: string | null, onProgress
     }
     return await api<Entry>('POST', `/uploads/${up.id}/complete`)
   } catch (e) {
-    // Keep the session after connection problems so the upload can resume;
-    // otherwise give the reserved quota back now instead of at expiry (24 h).
-    if (!retryable(e)) await api('DELETE', `/uploads/${up.id}`).catch(() => {})
+    // Keep the session when paused or after connection problems so the upload
+    // can resume; otherwise give the reserved quota back now, not at expiry (24 h).
+    const paused = signal.aborted && signal.reason === 'pause'
+    if (!paused && !retryable(e)) await api('DELETE', `/uploads/${up.id}`).catch(() => {})
     throw e
   }
 }

@@ -78,7 +78,7 @@ Argon2id, session cookies, CSRF, login rate limit, per-user ownership, atomic qu
 ### §14 Browser resume and E2E
 - [x] Resume after refresh/restart: choosing the same file again continues the open session (key = folder, name, size, mtime); sessions kept after connection failures
 - [x] Same-name policy: refused when the upload starts (409 name_taken), never overwritten
-- [ ] Pause/resume button in the upload queue
+- [x] Pause / resume / cancel in the upload queue (pause keeps the server session; resume sends only missing chunks); E2E with throttled chunk requests
 - [x] Playwright: first registration, upload/Range/share, connect, revoked grant, wrong account, reconnect, vault, notifications, consistency check, drain with byte-exact download
 
 ### §15 Deployment
@@ -86,7 +86,8 @@ Argon2id, session cookies, CSRF, login rate limit, per-user ownership, atomic qu
 - [x] Memory limits (+ GOMEMLIMIT), pre-upgrade image tag and database dump (last 3), `make rollback`, settings validated at startup, CasaOS icon inlined as a data: URI (verify CasaOS renders it in Phase B)
 
 ### §16 Performance
-- [ ] Chunk prefetch on download; metrics; index review
+- [x] Next whole chunk requested while the current one streams (hides time to first byte); Drive API metrics (§12)
+- [x] Index review: compound `{manifest.chunks.driveId, _id}` for the drain scan (was a per-step sort of every file on the account), `garbage.driveId` for reconciliation; other queries checked against existing indexes
 
 ### §17 Documentation and release
 - [x] README, ARCHITECTURE (English, current), SECURITY, DEPLOYMENT, BACKUP_AND_RECOVERY, GOOGLE_OAUTH_SETUP, ACCOUNT_REAUTHORIZATION, INITIAL_SETUP, TROUBLESHOOTING, PRODUCTION_CHECKLIST, CHANGELOG

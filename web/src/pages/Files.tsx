@@ -6,7 +6,8 @@ import { uploadFile } from '../upload'
 import { ShareForm } from './Shares'
 
 type Crumb = { id: string | null; name: string }
-type Job = { key: number; name: string; sent: number; total: number; state: 'queued' | 'running' | 'done' | 'error'; error?: string }
+type Job = { key: number; name: string; sent: number; total: number; state: 'queued' | 'running' | 'paused' | 'done' | 'error'; error?: string; uploadId?: string }
+type Queued = { key: number; file: File; folder: string | null }
 
 export function Files({ me, onChange, setCrumbs, shareBase, sharing }: { me: User; onChange: () => void; setCrumbs: (n: ReactNode) => void; shareBase: string; sharing: boolean }) {
   const { t, lang } = useI18n()
@@ -19,7 +20,8 @@ export function Files({ me, onChange, setCrumbs, shareBase, sharing }: { me: Use
   const [sharingFile, setSharingFile] = useState<Entry | null>(null)
   const input = useRef<HTMLInputElement>(null)
   const abort = useRef<AbortController | null>(null)
-  const queue = useRef<{ key: number; file: File; folder: string | null }[]>([])
+  const queue = useRef<Queued[]>([])
+  const paused = useRef(new Map<number, Queued>())
   const running = useRef(false)
   const folder = path[path.length - 1]
   const reload = () => setVersion((v) => v + 1)
@@ -58,16 +60,39 @@ export function Files({ me, onChange, setCrumbs, shareBase, sharing }: { me: Use
       const job = queue.current.shift()!
       abort.current = new AbortController()
       patch(job.key, { state: 'running' })
+      const signal = abort.current.signal
       try {
-        await uploadFile(job.file, job.folder, (p) => patch(job.key, { sent: p.sent }), abort.current.signal)
+        await uploadFile(job.file, job.folder, (p) => patch(job.key, { sent: p.sent }), signal, (uploadId) => patch(job.key, { uploadId }))
         patch(job.key, { state: 'done', sent: job.file.size })
       } catch (e) {
+        if (signal.reason === 'pause') {
+          paused.current.set(job.key, job)
+          patch(job.key, { state: 'paused' })
+          continue
+        }
         patch(job.key, { state: 'error', error: e instanceof DOMException ? t('files.cancel') : errorText(e, t) })
       }
       reload()
       onChange()
     }
     running.current = false
+  }
+
+  // Resuming re-creates the session with the same file key: the server returns
+  // the paused session and only the missing chunks are sent.
+  function resume(key: number) {
+    const job = paused.current.get(key)
+    if (!job) return
+    paused.current.delete(key)
+    queue.current.unshift(job)
+    patch(key, { state: 'queued' })
+    void drain()
+  }
+
+  function cancelPaused(j: Job) {
+    paused.current.delete(j.key)
+    if (j.uploadId) void api('DELETE', `/uploads/${j.uploadId}`).catch(() => {})
+    setJobs((js) => js.filter((x) => x.key !== j.key))
   }
 
   function enqueue(files: FileList | null) {
@@ -142,7 +167,15 @@ export function Files({ me, onChange, setCrumbs, shareBase, sharing }: { me: Use
                 <Bar value={j.total ? (j.sent / j.total) * 100 : 100} tone={j.state === 'done' ? 'ok' : undefined} />
               )}
               {j.state === 'running' ? (
-                <button className="btn ghost" onClick={() => abort.current?.abort()}>{t('files.cancel')}</button>
+                <span className="row">
+                  <button className="btn ghost" onClick={() => abort.current?.abort('pause')}>{t('files.pause')}</button>
+                  <button className="btn ghost" onClick={() => abort.current?.abort('cancel')}>{t('files.cancel')}</button>
+                </span>
+              ) : j.state === 'paused' ? (
+                <span className="row">
+                  <button className="btn ghost" onClick={() => resume(j.key)}>{t('files.resume')}</button>
+                  <button className="btn ghost" onClick={() => cancelPaused(j)}>{t('files.cancel')}</button>
+                </span>
               ) : (
                 <span className="dim mono muted" style={{ fontSize: 12 }}>{j.state === 'done' ? t('files.done') : formatBytes(j.total)}</span>
               )}

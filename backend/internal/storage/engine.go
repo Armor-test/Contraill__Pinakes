@@ -424,33 +424,88 @@ func (e *Engine) DownloadRange(ctx context.Context, f *store.Entry, w io.Writer,
 	if err != nil {
 		return err
 	}
+	type part struct {
+		c      store.ChunkRef
+		lo, hi int64 // plaintext range within the file
+	}
+	var parts []part
 	for _, c := range f.Manifest.Chunks {
 		start := int64(c.Index) * format.ChunkSize
-		lo, hi := max(off, start), min(off+n, start+c.Size)
-		if lo >= hi {
-			continue
+		if lo, hi := max(off, start), min(off+n, start+c.Size); lo < hi {
+			parts = append(parts, part{c, lo, hi})
 		}
-		prov, err := e.provider(ctx, c.DriveID)
-		if err == nil {
-			if lo == start && hi == start+c.Size {
-				err = e.wholeChunk(ctx, prov, c, dek, f.ID, w)
-			} else {
-				err = e.partialChunk(ctx, prov, c, dek, f.ID, w, lo-start, hi-lo)
+	}
+	whole := func(p part) bool {
+		start := int64(p.c.Index) * format.ChunkSize
+		return p.lo == start && p.hi == start+p.c.Size
+	}
+	// While a whole chunk streams to the client, the next one is already
+	// requested, hiding Google's time to first byte between chunks.
+	var next <-chan openedChunk
+	defer func() {
+		if next != nil {
+			go func(ch <-chan openedChunk) { closeOpened(<-ch) }(next)
+		}
+	}()
+	for i, p := range parts {
+		var err error
+		if whole(p) {
+			cur := next
+			if cur == nil {
+				cur = e.openChunk(ctx, p.c)
+			}
+			next = nil
+			if i+1 < len(parts) && whole(parts[i+1]) {
+				next = e.openChunk(ctx, parts[i+1].c)
+			}
+			o := <-cur
+			if err = o.err; err == nil {
+				err = decryptWhole(o.rc, p.c, dek, f.ID, w)
+				o.rc.Close()
+			}
+		} else {
+			var prov drive.Provider
+			if prov, err = e.provider(ctx, p.c.DriveID); err == nil {
+				start := int64(p.c.Index) * format.ChunkSize
+				err = e.partialChunk(ctx, prov, p.c, dek, f.ID, w, p.lo-start, p.hi-p.lo)
 			}
 		}
 		if err != nil {
-			return fmt.Errorf("chunk %d: %w", c.Index, err)
+			return fmt.Errorf("chunk %d: %w", p.c.Index, err)
 		}
 	}
 	return nil
 }
 
-func (e *Engine) wholeChunk(ctx context.Context, prov drive.Provider, c store.ChunkRef, dek []byte, fileID bson.ObjectID, w io.Writer) error {
-	rc, err := prov.Download(ctx, c.ObjectID)
-	if err != nil {
-		return err
+type openedChunk struct {
+	rc  io.ReadCloser
+	err error
+}
+
+func closeOpened(o openedChunk) {
+	if o.rc != nil {
+		o.rc.Close()
 	}
-	defer rc.Close()
+}
+
+// openChunk starts fetching a whole chunk in the background.
+func (e *Engine) openChunk(ctx context.Context, c store.ChunkRef) <-chan openedChunk {
+	ch := make(chan openedChunk, 1)
+	go func() {
+		prov, err := e.provider(ctx, c.DriveID)
+		if err != nil {
+			ch <- openedChunk{err: err}
+			return
+		}
+		rc, err := prov.Download(ctx, c.ObjectID)
+		ch <- openedChunk{rc, err}
+	}()
+	return ch
+}
+
+// decryptWhole writes a whole chunk's plaintext, authenticated per segment by
+// AES-GCM, and checks it against the chunk's SHA-256.
+func decryptWhole(rc io.Reader, c store.ChunkRef, dek []byte, fileID bson.ObjectID, w io.Writer) error {
 	h := sha256.New()
 	if err := format.DecryptChunk(io.MultiWriter(w, h), rc, dek, fileID, uint32(c.Index)); err != nil {
 		return err

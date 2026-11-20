@@ -3,7 +3,9 @@ package storage
 import (
 	"bytes"
 	"errors"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/Contraill/Pinakes/backend/internal/drive"
 	"github.com/Contraill/Pinakes/backend/internal/format"
@@ -191,5 +193,51 @@ func TestRebalancePlanAndRun(t *testing.T) {
 	}
 	if emptyFake.Len() != int(j.Moved) {
 		t.Fatalf("destination holds %d", emptyFake.Len())
+	}
+}
+
+// waitingWriter blocks its first write until the fake Drive has been asked
+// for the second chunk, proving it is fetched while the first one streams.
+type waitingWriter struct {
+	bytes.Buffer
+	downloads *atomic.Int32
+	waited    bool
+	sawNext   bool
+}
+
+func (w *waitingWriter) Write(p []byte) (int, error) {
+	if !w.waited {
+		w.waited = true
+		for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
+			if w.downloads.Load() >= 2 {
+				w.sawNext = true
+				break
+			}
+		}
+	}
+	return w.Buffer.Write(p)
+}
+
+func TestDownloadPrefetchesTheNextChunk(t *testing.T) {
+	v := newEnv(t)
+	data := randomBytes(format.ChunkSize + 4321)
+	f := v.upload(t, "two-chunks", data)
+	var downloads atomic.Int32
+	v.fake.Fault = func(op drive.Op, _, _ string) error {
+		if op == drive.OpDownload {
+			downloads.Add(1)
+		}
+		return nil
+	}
+	w := &waitingWriter{downloads: &downloads}
+	if err := v.e.Download(ctx, f, w); err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(w.Bytes(), data) || !w.sawNext {
+		t.Fatalf("content ok=%v, next chunk requested while the first streamed=%v", bytes.Equal(w.Bytes(), data), w.sawNext)
+	}
+	v.fake.Remove(f.Manifest.Chunks[1].ObjectID)
+	if err := v.e.Download(ctx, f, &bytes.Buffer{}); !errors.Is(err, drive.ErrNotFound) {
+		t.Fatalf("a missing prefetched chunk must fail the download: %v", err)
 	}
 }

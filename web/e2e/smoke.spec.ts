@@ -209,3 +209,28 @@ test('moving data off an account keeps files readable', async ({ page }) => {
   expect(res.status()).toBe(200)
   expect(Buffer.compare(await res.body(), content)).toBe(0)
 })
+
+test('an upload can be paused and resumed', async ({ page }) => {
+  await signIn(page)
+  await page.getByRole('link', { name: 'Files', exact: true }).click()
+  const content = Buffer.from(Array.from({ length: 200_000 }, (_, i) => (i * 13) % 251))
+
+  // Slow chunk uploads down so there is time to pause.
+  await page.route('**/api/v1/uploads/*/chunks/*', async (route) => {
+    await new Promise((r) => setTimeout(r, 3000))
+    await route.continue().catch(() => {}) // the request may have been aborted by the pause
+  })
+  await page.locator('input[type=file]').setInputFiles({ name: 'pause-me.bin', mimeType: 'application/octet-stream', buffer: content })
+  const row = page.locator('.upload-row', { hasText: 'pause-me.bin' })
+  await row.getByRole('button', { name: 'Pause' }).click()
+  await expect(row.getByRole('button', { name: 'Resume' })).toBeVisible()
+
+  await page.unroute('**/api/v1/uploads/*/chunks/*')
+  await row.getByRole('button', { name: 'Resume' }).click()
+  await expect(page.getByRole('cell', { name: 'pause-me.bin' })).toBeVisible({ timeout: 30_000 })
+
+  const files = await (await page.request.get('/api/v1/files')).json()
+  const id = files.find((f: { name: string }) => f.name === 'pause-me.bin').id
+  const res = await page.request.get(`/api/v1/files/${id}/content`)
+  expect(Buffer.compare(await res.body(), content)).toBe(0)
+})

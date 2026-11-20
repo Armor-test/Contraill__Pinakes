@@ -106,6 +106,8 @@ const en = {
   'files.deleteConfirm': 'Delete {name}? This cannot be undone.',
   'files.drop': 'Drop files to upload them here',
   'files.cancel': 'Cancel',
+  'files.pause': 'Pause',
+  'files.resume': 'Resume',
   'files.failed': 'Failed: {reason}',
   'files.done': 'Uploaded',
 
@@ -398,6 +400,8 @@ const tr: Record<Key, string> = {
   'files.deleteConfirm': '{name} silinsin mi? Bu işlem geri alınamaz.',
   'files.drop': 'Buraya yüklemek için dosyaları bırakın',
   'files.cancel': 'İptal',
+  'files.pause': 'Duraklat',
+  'files.resume': 'Devam et',
   'files.failed': 'Başarısız: {reason}',
   'files.done': 'Yüklendi',
 

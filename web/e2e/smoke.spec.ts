@@ -193,7 +193,7 @@ test('moving data off an account keeps files readable', async ({ page }) => {
   await expect(target.getByText('disabled')).toBeVisible()
   await nav('Files').click()
   await page.locator('input[type=file]').setInputFiles({ name: 'drain-me.bin', mimeType: 'application/octet-stream', buffer: content })
-  await expect(page.getByRole('cell', { name: 'drain-me.bin' })).toBeVisible({ timeout: 30_000 })
+  await expect(page.getByRole('cell', { name: 'drain-me.bin', exact: true })).toBeVisible({ timeout: 30_000 })
   await nav('Storage pool').click()
   await target.getByRole('button', { name: 'Resume uploads' }).click()
   await expect(target.getByText('healthy')).toBeVisible()
@@ -230,7 +230,7 @@ test('an upload can be paused and resumed', async ({ page }) => {
 
   await page.unroute('**/api/v1/uploads/*/chunks/*')
   await row.getByRole('button', { name: 'Resume' }).click()
-  await expect(page.getByRole('cell', { name: 'pause-me.bin' })).toBeVisible({ timeout: 30_000 })
+  await expect(page.getByRole('cell', { name: 'pause-me.bin', exact: true })).toBeVisible({ timeout: 30_000 })
 
   const files = await (await page.request.get('/api/v1/files')).json()
   const id = files.find((f: { name: string }) => f.name === 'pause-me.bin').id

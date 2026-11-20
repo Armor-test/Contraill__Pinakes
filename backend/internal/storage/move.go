@@ -325,6 +325,9 @@ func (e *Engine) endOfPass(ctx context.Context, j *store.Job, source bson.Object
 		return true, e.Store.JobNewPass(ctx, j.ID, source, uploads)
 	}
 	if j.PassMoved == 0 && j.PassStartUploads == 0 && uploads == 0 {
+		if len(j.Failures) > 0 {
+			_ = e.Store.RaiseNotice(ctx, "job_failures", "warn", source.Hex())
+		}
 		return false, e.Store.SetJobState(ctx, j.ID, store.JobDone)
 	}
 	if err := e.Store.JobNewPass(ctx, j.ID, source, uploads); err != nil {

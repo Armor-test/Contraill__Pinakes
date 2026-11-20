@@ -118,6 +118,9 @@ func TestDrainSurvivesRestartAndRecordsMissingChunks(t *testing.T) {
 	if j.State != store.JobDone || j.Moved != 3 || len(j.Failures) != 1 || j.Failures[0].Name != "fc" || j.Failures[0].Error != "not_found" {
 		t.Fatalf("job: %+v", j)
 	}
+	if ns, _ := v.e.Store.OpenNotices(ctx); len(ns) != 1 || ns[0].Kind != "job_failures" {
+		t.Fatalf("the Owner must be told that chunks were left behind: %+v", ns)
+	}
 }
 
 func TestDrainWaitsForSpaceAndUnfinishedUploads(t *testing.T) {

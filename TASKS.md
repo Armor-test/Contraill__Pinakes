@@ -31,7 +31,7 @@ Argon2id, session cookies, CSRF, login rate limit, per-user ownership, atomic qu
 - [x] Separate auth state and storage state; derived status Healthy/Auth Required/Temporarily Unavailable/Rate Limited/Storage Full/Draining/Disabled (no separate "Refreshing": refreshes are synchronous and recorded as last refresh) → D-016
 - [x] Display name, stable Google ID, last API success, last token refresh, capacity figures
 - [x] Reconnect with `login_hint`, PKCE, identity verification, wrong-account rejection (grant revoked), no duplicates; docs/ACCOUNT_REAUTHORIZATION.md
-- [x] Affected-files view per account; Owner notifications (live: reauth, unavailable, full, ≥90% capacity, pool blocked; stored: upload blocked, GC failures; later: rebalance/recovery)
+- [x] Affected-files view per account; Owner notifications (live: reauth, unavailable, full, ≥90% capacity, pool blocked, storage job waiting; stored: upload blocked, GC failures, missing chunks, drain left chunks behind)
 
 ### §6 Credential vault
 - [x] Optional, AES-GCM sealed with a key derived from the master key (outside MongoDB), Owner-only, reveal re-authenticates

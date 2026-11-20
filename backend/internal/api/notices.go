@@ -57,6 +57,9 @@ func (s *Server) notifications(w http.ResponseWriter, r *http.Request, _ *store.
 	if len(accs) > 0 && healthy == 0 {
 		items = append(items, notification{ID: "pool", Kind: "pool_blocked", Level: "danger"})
 	}
+	if j, err := s.Store.ActiveJob(r.Context()); err == nil && j.Waiting != "" && j.State == store.JobRunning {
+		items = append(items, notification{ID: "job-" + j.ID.Hex(), Kind: "job_waiting", Level: "warn", Subject: j.Waiting})
+	}
 	stored, err := s.Store.OpenNotices(r.Context())
 	if err != nil {
 		fail(w, r, err)

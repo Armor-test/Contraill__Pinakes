@@ -47,6 +47,8 @@ export function Notifications() {
     return isKey(k) ? t(k) : code
   }
   const text = (n: Notification) => {
+    const waiting = `job.waiting.${n.subject}`
+    if (n.kind === 'job_waiting' && isKey(waiting)) return t(waiting)
     const key = `notif.${n.kind}`
     const subject = n.kind === 'upload_blocked' ? reason(n.subject) : (n.subject ?? '')
     return isKey(key) ? t(key, { subject, percent: String(n.percent ?? ''), count: String(n.count ?? 1) }) : t('notif.other', { kind: n.kind })

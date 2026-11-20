@@ -184,8 +184,11 @@ test('moving data off an account keeps files readable', async ({ page }) => {
   const target = page.locator('article.drive', { hasText: 'pinakes.e2e@gmail.com' })
   const content = Buffer.from(Array.from({ length: 300_000 }, (_, i) => (i * 7) % 251))
 
-  // Make the new file land on the account that will be drained.
+  // Make the new file land on the account that will be drained (an earlier
+  // test left that account paused).
   await nav('Storage pool').click()
+  await source.getByRole('button', { name: 'Resume uploads' }).click()
+  await expect(source.getByText('healthy')).toBeVisible()
   await target.getByRole('button', { name: 'Pause uploads' }).click()
   await expect(target.getByText('disabled')).toBeVisible()
   await nav('Files').click()

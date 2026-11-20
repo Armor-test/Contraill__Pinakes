@@ -2,20 +2,24 @@
 
 Self-hosted, multi-user file storage that pools several Google Drive accounts into one encrypted store. Files are split into 64 MiB chunks and encrypted on your server (AES-256-GCM) before they ever reach Google. Each Drive only ever sees opaque `.pnk` objects.
 
-> **Status:** early development (milestone M3: multi-Drive pool and sharing). Keep a copy of anything you store here somewhere else.
+> **Status:** 0.9.0, production-readiness release ([CHANGELOG.md](CHANGELOG.md)). Pinakes keeps files only on the Drive accounts you connect, so keep another copy of anything irreplaceable.
 
 Pinakes needs **no domain, reverse proxy or internet exposure**. Run it on a home server (CasaOS works well) and use it over your LAN or Tailscale. A domain with HTTPS can be added later without touching stored data.
 
-## Features so far
+## Features
 
 - Multi-user accounts: on a fresh server the first registered account becomes the owner (no token or CLI step, see [docs/INITIAL_SETUP.md](docs/INITIAL_SETUP.md)); registration is then closed by default. The owner has no quota limit; other users get a personal quota. Users can change their password, the owner can reset others, and a `reset-password` command covers a forgotten owner password ([docs/PASSWORD_RESET.md](docs/PASSWORD_RESET.md)).
-- Encrypted, resumable chunked uploads with end-to-end SHA-256 verification, plus verified downloads.
+- Encrypted, resumable chunked uploads with end-to-end SHA-256 verification (choose the same file again to resume), plus verified downloads.
 - Google Drive connection over OAuth with the narrow `drive.file` scope. Pinakes can only see files it created.
 - A storage pool of any number of Drive accounts: chunks go to the account with the lowest projected fill ratio, physical space is reserved atomically, and full, throttled or signed-out accounts are routed around.
+- Account health at a glance, with separate authorization and storage states, guided reconnect (the wrong Google account is refused), and Owner notifications.
+- Respectful use of Google's API: quota-unit rate limits, retries with backoff, a circuit breaker per account and a daily download cap kept below Google's billing threshold.
+- **Move data off** an account and **Rebalance** the pool: restart-safe jobs that copy encrypted chunks, verify them and switch files atomically. **Check files on Drive** finds orphaned and missing chunks.
 - Share links (off by default): optional password, expiry and download limit, with HTTP Range so videos can seek.
 - Optional encrypted vault for each Drive's sign-in details, off until the owner turns it on. Every vault action needs the owner password again, reveals are logged, and Pinakes never sends these details to Google.
 - Garbage collection for deleted files and abandoned uploads, plus a security log.
-- Encrypted recovery bundles (master key and metadata): export from Settings, then restore onto a fresh installation with `pinakes restore`. See [docs/BACKUP_AND_RECOVERY.md](docs/BACKUP_AND_RECOVERY.md).
+- Encrypted recovery bundles (master key and a consistent, checksummed snapshot of the metadata): download from Settings or schedule `pinakes backup`, check with `pinakes restore --dry-run`, and restore onto a fresh installation. An interrupted restore is detected and can simply be re-run. See [docs/BACKUP_AND_RECOVERY.md](docs/BACKUP_AND_RECOVERY.md).
+- Hardened by default: CSP, session management, password re-confirmation for sensitive actions, read-only and capability-free containers, nothing exposed to the internet ([docs/SECURITY.md](docs/SECURITY.md)).
 - Web UI in English, with Turkish selectable in Settings.
 
 ## Quick start (Docker)
@@ -68,10 +72,11 @@ For backend-only work you can also run `cd backend && go run ./cmd/pinakes` with
 | `PINAKES_COOKIE_SECURE` | `true` | set to `false` only for plain-HTTP LAN access |
 | `PINAKES_CLIENT_IP_HEADER` | empty | e.g. `CF-Connecting-IP` or `X-Forwarded-For` behind a proxy |
 | `PINAKES_TRUSTED_PROXIES` | empty | IPs/CIDRs of your proxies; the header above is ignored unless the request comes from one of them |
-| `PINAKES_DEFAULT_QUOTA_BYTES` | `5368709120` (5 GiB) | quota for newly registered users |
+| `PINAKES_DEFAULT_QUOTA_BYTES` | `5368709120` (5 GiB) | quota for newly registered users (`-1` = unlimited) |
+| `PINAKES_DAILY_EGRESS_BYTES` | `966367641600` (900 GiB) | bytes Pinakes may download from Google per UTC day; `-1` disables the cap (read Google's pricing first) |
 | `PINAKES_FAKE_DRIVE` | empty | `1` = in-memory test Drive for E2E stacks; **never in production** |
 
-The three URLs are independent and only affect links and redirects. Changing them, for example when moving to `https://pinakes.example.com`, never affects stored files, OAuth tokens or keys.
+Settings are validated at startup; a malformed value stops the app with a message naming it. The three URLs are independent and only affect links and redirects. Changing them, for example when moving to `https://pinakes.example.com`, never affects stored files, OAuth tokens or keys.
 
 ## Google OAuth
 
@@ -79,8 +84,10 @@ Each installation uses its own Google Cloud project and OAuth client; Pinakes sh
 
 ## Documentation
 
-[ARCHITECTURE.md](ARCHITECTURE.md) · [DECISIONS.md](DECISIONS.md) · [TASKS.md](TASKS.md) · [Google OAuth setup](docs/GOOGLE_OAUTH_SETUP.md) · [Backup and recovery](docs/BACKUP_AND_RECOVERY.md) · [Passwords and resets](docs/PASSWORD_RESET.md) · API: [backend/api/openapi.yaml](backend/api/openapi.yaml)
+- Getting started: [Initial setup](docs/INITIAL_SETUP.md) · [Google OAuth setup](docs/GOOGLE_OAUTH_SETUP.md) · [Deployment and upgrades](docs/DEPLOYMENT.md) · [Production checklist](docs/PRODUCTION_CHECKLIST.md)
+- Operating: [Drive accounts and reauthorization](docs/ACCOUNT_REAUTHORIZATION.md) · [Backup and recovery](docs/BACKUP_AND_RECOVERY.md) · [Passwords and resets](docs/PASSWORD_RESET.md) · [Troubleshooting](docs/TROUBLESHOOTING.md)
+- Internals: [Architecture](ARCHITECTURE.md) · [Security](docs/SECURITY.md) · [Decisions](DECISIONS.md) · [Tasks](TASKS.md) · [Changelog](CHANGELOG.md) · API: [backend/api/openapi.yaml](backend/api/openapi.yaml)
 
-## Acknowledgements
+## Licence
 
-Design ideas (Drive quota probing, upload failover) were informed by [SFree](https://github.com/siberianbearofficial/sfree) (MIT). No code was copied.
+Pinakes is licensed under the [Apache License 2.0](LICENSE). Third-party components and their licences are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

@@ -1,6 +1,9 @@
 package config
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestMongoConnURI(t *testing.T) {
 	c := Config{MongoURI: "mongodb://mongo:27017/?replicaSet=rs0"}
@@ -21,7 +24,7 @@ func TestMongoConnURI(t *testing.T) {
 func TestFromEnvReadsEverySetting(t *testing.T) {
 	for k, v := range map[string]string{
 		"PINAKES_MONGO_USERNAME": "u", "PINAKES_MONGO_PASSWORD": "p", "PINAKES_APP_URL": "https://a.example/",
-		"PINAKES_OAUTH_REDIRECT_URL": "https://a.example/cb", "PINAKES_SHARE_BASE_URL": "https://s.example",
+		"PINAKES_OAUTH_REDIRECT_URL": "https://a.example/api/v1/drive/callback", "PINAKES_SHARE_BASE_URL": "https://s.example",
 		"PINAKES_TRUSTED_PROXIES": "10.0.0.0/8", "PINAKES_CLIENT_IP_HEADER": "X-Forwarded-For",
 		"PINAKES_GOOGLE_CLIENT_ID": "id", "PINAKES_GOOGLE_CLIENT_SECRET": "secret", "PINAKES_DATA_DIR": "/d",
 	} {
@@ -31,9 +34,29 @@ func TestFromEnvReadsEverySetting(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.MongoUsername != "u" || c.MongoPassword != "p" || c.AppURL != "https://a.example" || c.OAuthRedirectURL != "https://a.example/cb" ||
+	if c.MongoUsername != "u" || c.MongoPassword != "p" || c.AppURL != "https://a.example" || c.OAuthRedirectURL != "https://a.example/api/v1/drive/callback" ||
 		c.ShareBaseURL != "https://s.example" || len(c.TrustedProxies) != 1 || c.ClientIPHeader != "X-Forwarded-For" ||
 		c.GoogleID != "id" || c.GoogleSecret != "secret" || c.DataDir != "/d" {
 		t.Fatalf("FromEnv dropped a setting: %+v", c)
+	}
+}
+
+func TestFromEnvRejectsBadSettings(t *testing.T) {
+	for key, val := range map[string]string{
+		"PINAKES_DAILY_EGRESS_BYTES": "900GiB",
+		"PINAKES_COOKIE_SECURE":      "yes",
+		"PINAKES_APP_URL":            "pinakes.local:8080",
+		"PINAKES_OAUTH_REDIRECT_URL": "http://localhost:8080/callback",
+		"PINAKES_GOOGLE_CLIENT_ID":   "only-the-id.apps.googleusercontent.com",
+	} {
+		t.Run(key, func(t *testing.T) {
+			t.Setenv(key, val)
+			if _, err := FromEnv(); err == nil || !strings.Contains(err.Error(), key) {
+				t.Fatalf("%s=%q accepted: %v", key, val, err)
+			}
+		})
+	}
+	if _, err := FromEnv(); err != nil {
+		t.Fatalf("defaults must be valid: %v", err)
 	}
 }

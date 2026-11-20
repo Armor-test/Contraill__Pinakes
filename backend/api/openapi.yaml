@@ -591,6 +591,7 @@ paths:
               schema:
                 type: object
                 properties:
+                  version: { type: string }
                   since: { type: string, format: date-time }
                   total: { $ref: "#/components/schemas/OpMetrics" }
                   drives:

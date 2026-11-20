@@ -167,17 +167,18 @@ func TestDrainWaitsForSpaceAndUnfinishedUploads(t *testing.T) {
 }
 
 func TestRebalancePlanAndRun(t *testing.T) {
+	// 300 MiB accounts leave 44 MiB above the 256 MiB safety headroom.
 	v := newEnv(t)
-	full := drive.NewFakeDrive(64 << 20)
+	full := drive.NewFakeDrive(300 << 20)
 	v.e.Drives.(*StaticPool).Providers[v.drive] = full
 	v.fake = full
 	if err := v.e.RefreshQuota(ctx, v.drive); err != nil {
 		t.Fatal(err)
 	}
-	for i := range 8 {
-		v.upload(t, "f"+string(rune('a'+i)), randomBytes(3<<20))
+	for i := range 9 { // 36 MiB: 12% full against 0% → move about 18 MiB
+		v.upload(t, "f"+string(rune('a'+i)), randomBytes(4<<20))
 	}
-	empty, emptyFake := v.second(t, 64<<20)
+	empty, emptyFake := v.second(t, 300<<20)
 	if p, err := v.e.PlanRebalance(ctx); err != nil || p.Move[v.drive.Hex()] == 0 || p.Move[empty.Hex()] != 0 {
 		t.Fatalf("plan: %+v %v", p, err)
 	}
@@ -185,8 +186,8 @@ func TestRebalancePlanAndRun(t *testing.T) {
 		t.Fatal(err)
 	}
 	j := v.runUntilIdle(t)
-	if j.State != store.JobDone || j.Moved < 3 || j.Moved > 5 {
-		t.Fatalf("rebalance moved %d of 8 chunks: %+v", j.Moved, j)
+	if j.State != store.JobDone || j.Moved < 4 || j.Moved > 6 {
+		t.Fatalf("rebalance moved %d of 9 chunks: %+v", j.Moved, j)
 	}
 	if emptyFake.Len() != int(j.Moved) {
 		t.Fatalf("destination holds %d", emptyFake.Len())

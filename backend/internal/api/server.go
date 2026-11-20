@@ -23,6 +23,7 @@ import (
 )
 
 type Server struct {
+	Version       string // reported to the Owner in metrics
 	Store         *store.Store
 	Config        config.Config
 	Keys          *keys.Master

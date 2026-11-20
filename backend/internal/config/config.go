@@ -1,6 +1,7 @@
 package config
 
 import (
+	"errors"
 	"fmt"
 	"net/netip"
 	"net/url"
@@ -45,7 +46,7 @@ func FromEnv() (Config, error) {
 	if err != nil {
 		return Config{}, fmt.Errorf("PINAKES_TRUSTED_PROXIES: %w", err)
 	}
-	return Config{
+	c := Config{
 		TrustedProxies:   proxies,
 		Addr:             env("PINAKES_ADDR", ":8080"),
 		MongoURI:         env("PINAKES_MONGO_URI", "mongodb://localhost:27017/?directConnection=true"),
@@ -63,7 +64,43 @@ func FromEnv() (Config, error) {
 		GoogleID:         os.Getenv("PINAKES_GOOGLE_CLIENT_ID"),
 		GoogleSecret:     os.Getenv("PINAKES_GOOGLE_CLIENT_SECRET"),
 		DailyEgressBytes: envInt("PINAKES_DAILY_EGRESS_BYTES", 0),
-	}, nil
+	}
+	return c, c.validate()
+}
+
+// validate rejects settings that would otherwise fail later and quietly: a
+// number that silently fell back to its default, a URL Google or browsers
+// can't use, half an OAuth client.
+func (c Config) validate() error {
+	var errs []error
+	for _, key := range []string{"PINAKES_DEFAULT_QUOTA_BYTES", "PINAKES_DAILY_EGRESS_BYTES"} {
+		if v := os.Getenv(key); v != "" {
+			if _, err := strconv.ParseInt(v, 10, 64); err != nil {
+				errs = append(errs, fmt.Errorf("%s=%q is not a whole number of bytes", key, v))
+			}
+		}
+	}
+	if v := os.Getenv("PINAKES_COOKIE_SECURE"); v != "" && v != "true" && v != "false" {
+		errs = append(errs, fmt.Errorf("PINAKES_COOKIE_SECURE must be true or false, not %q", v))
+	}
+	if c.DefaultQuota < -1 {
+		errs = append(errs, errors.New("PINAKES_DEFAULT_QUOTA_BYTES must be -1 (unlimited) or more"))
+	}
+	for key, v := range map[string]string{"PINAKES_APP_URL": c.AppURL, "PINAKES_SHARE_BASE_URL": c.ShareBaseURL, "PINAKES_OAUTH_REDIRECT_URL": c.OAuthRedirectURL} {
+		if v == "" {
+			continue
+		}
+		if u, err := url.Parse(v); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+			errs = append(errs, fmt.Errorf("%s=%q must be an absolute http(s) URL", key, v))
+		}
+	}
+	if c.OAuthRedirectURL != "" && !strings.HasSuffix(c.OAuthRedirectURL, "/api/v1/drive/callback") {
+		errs = append(errs, fmt.Errorf("PINAKES_OAUTH_REDIRECT_URL must end with /api/v1/drive/callback (got %q)", c.OAuthRedirectURL))
+	}
+	if (c.GoogleID == "") != (c.GoogleSecret == "") {
+		errs = append(errs, errors.New("set both PINAKES_GOOGLE_CLIENT_ID and PINAKES_GOOGLE_CLIENT_SECRET, or neither"))
+	}
+	return errors.Join(errs...)
 }
 
 // ParsePrefixes parses a comma-separated list of IPs and CIDR ranges.

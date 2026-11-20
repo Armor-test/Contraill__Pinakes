@@ -149,6 +149,8 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if ok, err := auth.VerifyPassword(c.Password, u.PasswordHash); err != nil || !ok {
+		// Only for existing accounts: an unknown name may be a mistyped password.
+		s.audit(r, u.Username, "auth.login_failed", u.Username, "")
 		writeError(w, http.StatusUnauthorized, "invalid_credentials")
 		return
 	}
@@ -161,6 +163,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, err)
 		return
 	}
+	s.audit(r, u.Username, "auth.login", u.Username, "")
 	writeJSON(w, http.StatusOK, u)
 }
 

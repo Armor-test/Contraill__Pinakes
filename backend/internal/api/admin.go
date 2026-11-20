@@ -5,6 +5,7 @@ import (
 	"strconv"
 
 	"github.com/Contraill/Pinakes/backend/internal/auth"
+	"github.com/Contraill/Pinakes/backend/internal/storage"
 	"github.com/Contraill/Pinakes/backend/internal/store"
 	"go.mongodb.org/mongo-driver/v2/bson"
 )
@@ -123,5 +124,8 @@ func (s *Server) resetUserPassword(w http.ResponseWriter, r *http.Request, owner
 // metrics reports Drive API use (calls, errors by class, retries, quota
 // units, bytes) since start, and today's egress against its cap.
 func (s *Server) metrics(w http.ResponseWriter, r *http.Request, _ *store.User) {
-	writeJSON(w, http.StatusOK, s.Engine.Metrics(r.Context()))
+	writeJSON(w, http.StatusOK, struct {
+		Version string `json:"version"`
+		storage.Metrics
+	}{s.Version, s.Engine.Metrics(r.Context())})
 }

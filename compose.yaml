@@ -12,6 +12,8 @@ services:
       MONGO_INITDB_ROOT_USERNAME: pinakes
       MONGO_INITDB_ROOT_PASSWORD: ${PINAKES_MONGO_ROOT_PASSWORD:?set PINAKES_MONGO_ROOT_PASSWORD (make up writes one to .env)}
       PINAKES_MONGO_PASSWORD: ${PINAKES_MONGO_PASSWORD:?set PINAKES_MONGO_PASSWORD (make up writes one to .env)} # the health check creates pinakes_app with it
+    # WiredTiger's cache is capped at 0.25 GB (command); the rest is headroom.
+    mem_limit: 1g
     # The entrypoint drops to the mongodb user itself; nothing may gain privileges after that.
     security_opt: ["no-new-privileges:true"]
     logging:
@@ -51,8 +53,12 @@ services:
       PINAKES_FAKE_DRIVE: ${PINAKES_FAKE_DRIVE:-}
       PINAKES_CLIENT_IP_HEADER: ${PINAKES_CLIENT_IP_HEADER:-}
       PINAKES_TRUSTED_PROXIES: ${PINAKES_TRUSTED_PROXIES:-}
+      GOMEMLIMIT: 600MiB
     # Hardening: nothing but /data (volume) and /tmp (memory) is writable, no
     # Linux capabilities, no privilege gain. Logs rotate (Docker's default never does).
+    # Bounded memory: chunks stream in 1 MiB segments; uploads buffer at most
+    # 16 MiB each. GOMEMLIMIT keeps the Go heap well inside the limit.
+    mem_limit: 768m
     read_only: true
     tmpfs: [/tmp]
     cap_drop: [ALL]

@@ -8,6 +8,8 @@ services:
     ulimits:
       nofile: { soft: 64000, hard: 64000 }
     container_name: pinakes-mongo
+    # WiredTiger's cache is capped at 0.25 GB (command); the rest is headroom.
+    mem_limit: 1g
     # The entrypoint drops to the mongodb user itself; nothing may gain privileges after that.
     security_opt: ["no-new-privileges:true"]
     logging:
@@ -51,6 +53,9 @@ services:
     restart: unless-stopped
     # Hardening: nothing but /data (volume) and /tmp (memory) is writable, no
     # Linux capabilities, no privilege gain. Logs rotate (Docker's default never does).
+    # Bounded memory: chunks stream in 1 MiB segments; uploads buffer at most
+    # 16 MiB each. GOMEMLIMIT keeps the Go heap well inside the limit.
+    mem_limit: 768m
     read_only: true
     tmpfs: [/tmp]
     cap_drop: [ALL]
@@ -70,6 +75,7 @@ services:
       PINAKES_OAUTH_REDIRECT_URL: http://localhost:8080/api/v1/drive/callback
       PINAKES_APP_URL: ""
       PINAKES_SHARE_BASE_URL: ""
+      GOMEMLIMIT: 600MiB
     env_file:
       # Root-only (0600): PINAKES_MONGO_PASSWORD, PINAKES_GOOGLE_CLIENT_ID/SECRET
       # Short syntax only: CasaOS's compose loader rejects the long form
@@ -84,7 +90,7 @@ services:
         published: "8080"
         protocol: tcp
     labels:
-      icon: http://__HOST__:8080/icon.svg
+      icon: __ICON__
     healthcheck:
       test: ["CMD", "/pinakes", "healthcheck"]
       interval: 10s
@@ -101,7 +107,7 @@ x-casaos:
   developer: Contraill
   category: Cloud
   port_map: "8080"
-  icon: http://__HOST__:8080/icon.svg # replaced with the host address by `make deploy`
+  icon: __ICON__ # `make deploy` inlines web/public/icon.svg as a data: URI
   scheme: http
   index: /
   title:

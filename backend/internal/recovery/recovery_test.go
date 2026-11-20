@@ -310,3 +310,59 @@ func TestExportIsSnapshotConsistent(t *testing.T) {
 	close(stop)
 	<-done
 }
+
+// Restoring an older bundle: files uploaded after it are unknown to the
+// restored database (their chunks show up as orphans), and files deleted
+// after it point at chunks the GC already removed (reported as missing).
+// Nothing is deleted without the Owner, and every other file reads back.
+func TestRestoringAnOlderBundleIsReconciled(t *testing.T) {
+	master, _, err := keys.LoadOrCreate(filepath.Join(t.TempDir(), "master.key"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldDB := storetest.New(t)
+	acc := &store.DriveAccount{ID: bson.NewObjectID(), Email: "pool@example.com"}
+	if err := oldDB.CreateDrive(ctx, acc); err != nil {
+		t.Fatal(err)
+	}
+	google := drive.NewFakeDrive(0)
+	pool := &storage.StaticPool{Providers: map[bson.ObjectID]drive.Provider{acc.ID: google}}
+	old := &storage.Engine{Store: oldDB, Keys: master, Drives: pool}
+	owner, _ := oldDB.CreateUser(ctx, "owner", "", "hash", store.RoleOwner, store.UnlimitedQuota)
+	kept := put(t, old, owner.ID, "kept.txt", []byte("in the backup and still there"))
+	deletedLater := put(t, old, owner.ID, "deleted-later.txt", []byte("in the backup, deleted afterwards"))
+	plain, err := Export(ctx, oldDB, master)
+	if err != nil {
+		t.Fatal(err)
+	}
+	put(t, old, owner.ID, "after-backup.txt", []byte("uploaded after the backup"))
+	if err := oldDB.DeleteEntry(ctx, owner.ID, deletedLater.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := old.Collect(ctx); err != nil {
+		t.Fatal(err)
+	}
+	// --- the database is lost; the older bundle is all there is ---
+
+	newDB, dir := storetest.New(t), t.TempDir()
+	if _, err := Restore(ctx, newDB, plain, dir); err != nil {
+		t.Fatal(err)
+	}
+	restored := &storage.Engine{Store: newDB, Keys: master, Drives: pool}
+	r, err := restored.Reconcile(ctx, acc.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.Referenced != 1 || r.MissingCount != 1 || r.Missing[0].Name != "deleted-later.txt" || r.OrphanCount != 1 || r.Deletable != 0 {
+		t.Fatalf("reconciliation after restoring an older bundle: %+v", r)
+	}
+	f, _ := newDB.Entry(ctx, owner.ID, kept.ID)
+	var out bytes.Buffer
+	if err := restored.Download(ctx, f, &out); err != nil || out.String() != "in the backup and still there" {
+		t.Fatalf("kept file: %q %v", out.String(), err)
+	}
+	gone, _ := newDB.Entry(ctx, owner.ID, deletedLater.ID)
+	if err := restored.Download(ctx, gone, &bytes.Buffer{}); !errors.Is(err, drive.ErrNotFound) {
+		t.Fatalf("a file whose chunks are gone must fail clearly, not return partial data: %v", err)
+	}
+}

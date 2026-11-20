@@ -26,7 +26,14 @@ import (
 	"go.mongodb.org/mongo-driver/v2/bson"
 )
 
+// version is set at build time from the repository's VERSION file.
+var version = "dev"
+
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "version" {
+		fmt.Println(version)
+		return
+	}
 	if len(os.Args) > 1 && os.Args[1] == "healthcheck" {
 		cfg, _ := config.FromEnv()
 		os.Exit(healthcheck(cfg.Addr))
@@ -335,6 +342,7 @@ func run() error {
 		slog.Warn("PINAKES_GOOGLE_CLIENT_ID/SECRET not set: Drive accounts cannot be connected")
 	}
 	a.Engine = &storage.Engine{Store: st, Keys: master, Drives: drives, Limits: storage.Limits{DailyEgressBytes: cfg.DailyEgressBytes}}
+	a.Version = version
 	go a.Engine.RunGC(ctx, 5*time.Minute)
 	go a.Engine.RunJobs(ctx, 30*time.Second)
 
@@ -345,7 +353,7 @@ func run() error {
 	}
 	errc := make(chan error, 1)
 	go func() { errc <- srv.ListenAndServe() }()
-	slog.Info("pinakes listening", "addr", cfg.Addr)
+	slog.Info("pinakes listening", "addr", cfg.Addr, "version", version)
 
 	select {
 	case err := <-errc:

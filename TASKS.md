@@ -53,12 +53,20 @@ Argon2id, session cookies, CSRF, login rate limit, per-user ownership, atomic qu
 - [x] Rebalance dry-run (per-account plan to the pool average, 5-point tolerance) and execution; capacity checks before a drain
 - [x] Orphan detection, dry-run, 24 h grace period, only Pinakes chunk names, Owner-confirmed (fresh password) cleanup via the GC
 
+### §10 Disaster-recovery tests
+- [x] Total database loss → restore from bundle → byte-exact downloads; master key recovered; fresh-install key kept aside
+- [x] Interrupted restore (fault injection) → startup refused → retry with the same bundle; other bundle refused; tampered and newer bundles refused
+- [x] Export under concurrent uploads stays a consistent snapshot
+- [x] Restore of an older bundle → reconciliation reports later uploads as orphans and deleted files as missing; missing chunks fail clearly
+- [x] Crash leftovers (reservations, orphan objects), drain across a restart, missing chunks during a drain
+- [ ] Same drills on the Pi with real Google accounts (Phase B/C)
+
 ### §11 Security
 - [x] PKCE (S256) for Drive consent
 - [x] CSP (same-origin only, no inline script/style, frame-ancestors none), COOP, Permissions-Policy
 - [x] Session list (device, IP, created) with per-session and "everywhere else" sign-out; fresh-confirmation window per session (D-018)
 - [x] Container hardening: app read-only rootfs + tmpfs /tmp, cap_drop ALL, no-new-privileges; mongo no-new-privileges; log rotation (CasaOS acceptance to verify in Phase B)
-- [ ] HTTPS via Tailscale Serve documented (with DEPLOYMENT.md, §17)
+- [x] HTTPS via Tailscale Serve documented (docs/DEPLOYMENT.md); sign-ins and failed sign-ins audited
 
 ### §12 Drive reliability
 - [x] `invalid_grant` vs transient errors; forced refresh before declaring AUTH_REQUIRED
@@ -75,13 +83,15 @@ Argon2id, session cookies, CSRF, login rate limit, per-user ownership, atomic qu
 
 ### §15 Deployment
 - [x] Log rotation and hardening (see §11)
-- [ ] Resource limits, pre-upgrade backup, rollback, env validation, host-independent CasaOS icon
+- [x] Memory limits (+ GOMEMLIMIT), pre-upgrade image tag and database dump (last 3), `make rollback`, settings validated at startup, CasaOS icon inlined as a data: URI (verify CasaOS renders it in Phase B)
 
 ### §16 Performance
 - [ ] Chunk prefetch on download; metrics; index review
 
 ### §17 Documentation and release
-- [ ] README, ARCHITECTURE, SECURITY, DEPLOYMENT, BACKUP_AND_RECOVERY, GOOGLE_OAUTH_SETUP, ACCOUNT_REAUTHORIZATION, INITIAL_SETUP, TROUBLESHOOTING, PRODUCTION_CHECKLIST, CHANGELOG; licence and version
+- [x] README, ARCHITECTURE (English, current), SECURITY, DEPLOYMENT, BACKUP_AND_RECOVERY, GOOGLE_OAUTH_SETUP, ACCOUNT_REAUTHORIZATION, INITIAL_SETUP, TROUBLESHOOTING, PRODUCTION_CHECKLIST, CHANGELOG
+- [x] Version 0.9.0 (VERSION file, embedded at build, `pinakes version`, Owner metrics); third-party licence review (THIRD_PARTY_NOTICES.md, OFL texts shipped)
+- [x] Project licence: Apache-2.0 (LICENSE, NOTICE)
 
 ## Phase B — Raspberry Pi deployment (not started)
 ## Phase C — Owner account and Google configuration (not started)

@@ -10,7 +10,8 @@ WORKDIR /src
 COPY backend/go.mod backend/go.sum ./
 RUN go mod download
 COPY backend/ ./
-RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /pinakes ./cmd/pinakes && mkdir -p /out/data
+COPY VERSION /VERSION
+RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X main.version=$(cat /VERSION)" -o /pinakes ./cmd/pinakes && mkdir -p /out/data
 
 FROM gcr.io/distroless/static-debian12:nonroot
 COPY --from=api /pinakes /pinakes

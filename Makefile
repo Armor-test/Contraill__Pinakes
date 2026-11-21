@@ -61,7 +61,7 @@ ship: need-remote build-arm64
 SECRETS ?= $(HOME)/.config/pinakes/google-oauth.env
 deploy: ship   ## Install/update the CasaOS app on $(REMOTE) (port 8080)
 	@{ [ -f "$(SECRETS)" ] && cat "$(SECRETS)"; true; } | ssh $(REMOTE) 'sudo sh $(REMOTE_DIR)/deploy/casaos/google-client.sh /DATA/AppData/pinakes/secrets'
-	ssh $(REMOTE) 'sudo install -D -m 0600 $(REMOTE_DIR)/deploy/casaos/docker-compose.yml /var/lib/casaos/apps/pinakes/docker-compose.yml && \
+	ssh $(REMOTE) 'sudo install -D -m 0600 $(REMOTE_DIR)/deploy/casaos/Apps/pinakes/docker-compose.yml /var/lib/casaos/apps/pinakes/docker-compose.yml && \
 	  sudo docker compose -p pinakes -f /var/lib/casaos/apps/pinakes/docker-compose.yml up -d --wait --pull never'
 
 # Puts the image from before the last deploy back. The database is left as it

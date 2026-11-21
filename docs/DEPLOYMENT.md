@@ -4,19 +4,22 @@ Pinakes runs as two containers: the app (a single Go binary serving the API and 
 
 ## CasaOS (Raspberry Pi or any Linux host)
 
-`deploy/casaos/docker-compose.yml` is a self-contained CasaOS app: nothing has to be prepared on the host. On first start, a one-shot `pinakes-init` container gives the data directory to the app user and generates the database passwords. It never replaces them.
+`deploy/casaos/Apps/pinakes/docker-compose.yml` is a self-contained CasaOS app: nothing has to be prepared on the host. On first start, a one-shot `pinakes-init` container gives the data directory to the app user and generates the database passwords. It never replaces them.
 
 Every push to `main` that passes the tests publishes multi-arch images (arm64 and amd64):
 
 - `ghcr.io/contraill/pinakes:latest`, also tagged with the version and `sha-<commit>`,
 - `ghcr.io/contraill/pinakes-mongo:8.0`.
 
-The images are public, so CasaOS installs and updates Pinakes by itself:
+The images are public, so CasaOS installs and updates Pinakes by itself. CasaOS only checks for updates of apps that come from an app store source (a custom import always reports "up to date"), so `deploy/casaos/` is a one-app store:
 
-1. Install: in CasaOS open App Store → Custom Install → Import, and paste `deploy/casaos/docker-compose.yml`.
-2. Update: use CasaOS's **Update** button, or run `docker compose -p pinakes -f /var/lib/casaos/apps/pinakes/docker-compose.yml pull` on the host followed by `up -d`. Both recreate the containers on the same data.
+1. Add the source: in CasaOS open App Store → More apps → add `https://github.com/Contraill/pinakes/archive/refs/heads/main.zip`.
+2. Install Pinakes from that source. (An installation made with `make deploy` or a custom import becomes updatable as soon as the source is added, because its definition carries `store_app_id: pinakes`.)
+3. Update: in the app's menu choose **Check and install updates**. CasaOS compares the `latest` digest of the `pinakes` image with the registry, pulls the images and recreates the containers on the same data. Without CasaOS, run `docker compose -p pinakes -f /var/lib/casaos/apps/pinakes/docker-compose.yml pull` on the host followed by `up -d`.
 
-To try changes that aren't released yet, run `make deploy REMOTE=<ssh-host>` from a development machine with Go, Node and SSH access. It cross-compiles for arm64 and builds both images on the host under the same `ghcr.io/...` names, after saving the running image and a database dump (see [Upgrades](#upgrades)). It then installs the app definition (mode 0600) and starts it on port 8080 without pulling. It also writes the Google OAuth client from `~/.config/pinakes/google-oauth.env` into the secrets directory, if that file exists. A locally built image has no registry digest, so CasaOS's Update can't compare it with the registry; pull once (as above) to return to the published images.
+CasaOS's update action does not run `pre-upgrade.sh`; take a dump first when the CHANGELOG lists a migration (see [Upgrades](#upgrades)).
+
+To try changes that aren't released yet, run `make deploy REMOTE=<ssh-host>` from a development machine with Go, Node and SSH access. It cross-compiles for arm64 and builds both images on the host under the same `ghcr.io/...` names, after saving the running image and a database dump (see [Upgrades](#upgrades)). It then installs the app definition (mode 0600) and starts it on port 8080 without pulling. It also writes the Google OAuth client from `~/.config/pinakes/google-oauth.env` into the secrets directory, if that file exists. A locally built image has no registry digest, so CasaOS's update check can't compare it with the registry; pull once (as above) to return to the published images.
 
 | Path on the host | Contents |
 |---|---|
@@ -25,7 +28,7 @@ To try changes that aren't released yet, run `make deploy REMOTE=<ssh-host>` fro
 | `/DATA/AppData/pinakes/secrets` | `mongo_root_password` (uid 999, the image's `mongodb` user, 0400; only the database container can read it), `mongo_app_password` (uid 65532, 0400), and optionally `google_client_id` / `google_client_secret` (uid 65532, 0400) |
 | `/DATA/AppData/pinakes/backups` | root-only: pre-upgrade database dumps (last 3) |
 
-CasaOS shows one app, *Pinakes*, with Start, Stop, Restart and Update. The icon is embedded in the app definition, so it doesn't depend on the host's address.
+CasaOS shows one app, *Pinakes*, with Start, Stop, Restart and Check and install updates. The icon is embedded in the app definition, so it doesn't depend on the host's address.
 
 **Settings** are environment variables of the `pinakes` service, for example `PINAKES_COOKIE_SECURE` or the Google client. Change them in CasaOS's app settings or in the file. CasaOS rewrites the definition when its settings dialog saves: it writes the values into the file and resets its mode. This is harmless now, because no password lives in the definition; the database passwords are only in the secrets directory. To keep the Google client secret out of the definition too, put it in `secrets/google_client_secret` instead of the variable.
 

@@ -1,9 +1,11 @@
-# Pinakes for CasaOS. Self-contained: import this file in CasaOS (App Store →
-# Custom Install → Import) or install it with `make deploy REMOTE=<host>`.
-# Nothing has to be prepared on the host: the init service gives the data
-# directory to the app user and generates the database passwords on first start
-# (/DATA/AppData/pinakes/secrets, never replaced). CasaOS's Update pulls the
-# latest images. Settings are environment variables of the "pinakes" service.
+# Pinakes for CasaOS, in a one-app store (deploy/casaos is the store root). Add
+# https://github.com/Contraill/pinakes/archive/refs/heads/main.zip as an App Store
+# source and install Pinakes from it (or use `make deploy REMOTE=<host>`): CasaOS
+# only offers updates for store apps. Nothing has to be prepared on the host: the
+# init service gives the data directory to the app user and generates the
+# database passwords on first start (/DATA/AppData/pinakes/secrets, never
+# replaced). CasaOS's update action compares the `latest` digest of the main
+# service and pulls the images. Settings are environment variables of "pinakes".
 name: pinakes
 services:
   init:
@@ -109,6 +111,7 @@ services:
         condition: service_healthy
 
 x-casaos:
+  store_app_id: pinakes
   architectures: [arm64, amd64]
   main: pinakes
   author: Contraill

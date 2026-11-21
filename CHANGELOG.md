@@ -2,6 +2,10 @@
 
 Pinakes follows [semantic versioning](https://semver.org). Until 1.0.0, minor releases may change behaviour; each entry lists the **database migrations** it applies, because rolling back across a migration needs the pre-upgrade database dump ([docs/DEPLOYMENT.md](docs/DEPLOYMENT.md#rollback)).
 
+## Unreleased
+
+- **CasaOS updates:** CasaOS only checks for updates of apps from an app store source, so a custom-imported definition always reported "up to date". `deploy/casaos/` is now a one-app store (`Apps/pinakes`, `store_app_id: pinakes`); add the repository archive as a source and **Check and install updates** pulls new images.
+
 ## 0.9.1 — 2026-11-21
 
 Fixes found while deploying to a Raspberry Pi (CasaOS on Debian 13).

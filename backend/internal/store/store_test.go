@@ -13,6 +13,7 @@ import (
 	"github.com/Contraill/Pinakes/backend/internal/store/storetest"
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
+	"go.mongodb.org/mongo-driver/v2/mongo/options"
 )
 
 var ctx = context.Background()
@@ -48,7 +49,7 @@ func TestConcurrentOwnerCreationYieldsExactlyOne(t *testing.T) {
 	var wg sync.WaitGroup
 	for i := range 20 {
 		wg.Go(func() {
-			_, err := s.CreateUser(ctx, "owner"+string(rune('a'+i)), "", "h", store.RoleOwner, 0)
+			_, err := s.CreateUser(ctx, "owner"+string(rune('a'+i)), "h", store.RoleOwner, 0)
 			switch {
 			case err == nil:
 				ok.Add(1)
@@ -67,17 +68,17 @@ func TestConcurrentOwnerCreationYieldsExactlyOne(t *testing.T) {
 
 func TestDuplicateUsername(t *testing.T) {
 	s := storetest.New(t)
-	if _, err := s.CreateUser(ctx, "alice", "", "h", store.RoleUser, 0); err != nil {
+	if _, err := s.CreateUser(ctx, "alice", "h", store.RoleUser, 0); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.CreateUser(ctx, "alice", "", "h", store.RoleUser, 0); !errors.Is(err, store.ErrUsernameTaken) {
+	if _, err := s.CreateUser(ctx, "alice", "h", store.RoleUser, 0); !errors.Is(err, store.ErrUsernameTaken) {
 		t.Fatalf("want ErrUsernameTaken, got %v", err)
 	}
 }
 
 func TestParallelReservationsNeverExceedQuota(t *testing.T) {
 	s := storetest.New(t)
-	u, err := s.CreateUser(ctx, "alice", "", "h", store.RoleUser, 100)
+	u, err := s.CreateUser(ctx, "alice", "h", store.RoleUser, 100)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -116,7 +117,7 @@ func TestParallelReservationsNeverExceedQuota(t *testing.T) {
 
 func TestSessionsDieWithDisabledUser(t *testing.T) {
 	s := storetest.New(t)
-	u, _ := s.CreateUser(ctx, "alice", "", "h", store.RoleUser, 0)
+	u, _ := s.CreateUser(ctx, "alice", "h", store.RoleUser, 0)
 	if err := s.CreateSession(ctx, "tok", u.ID, time.Hour, "", ""); err != nil {
 		t.Fatal(err)
 	}
@@ -140,8 +141,8 @@ func TestSessionsDieWithDisabledUser(t *testing.T) {
 
 func TestEntriesAreOwnerScoped(t *testing.T) {
 	s := storetest.New(t)
-	a, _ := s.CreateUser(ctx, "alice", "", "h", store.RoleUser, 0)
-	b, _ := s.CreateUser(ctx, "bob", "", "h", store.RoleUser, 0)
+	a, _ := s.CreateUser(ctx, "alice", "h", store.RoleUser, 0)
+	b, _ := s.CreateUser(ctx, "bob", "h", store.RoleUser, 0)
 
 	bf, err := s.CreateFolder(ctx, b.ID, nil, "secret")
 	if err != nil {
@@ -169,7 +170,7 @@ func TestEntriesAreOwnerScoped(t *testing.T) {
 
 func TestFolderDeleteRespectsChildren(t *testing.T) {
 	s := storetest.New(t)
-	u, _ := s.CreateUser(ctx, "alice", "", "h", store.RoleUser, 0)
+	u, _ := s.CreateUser(ctx, "alice", "h", store.RoleUser, 0)
 	parent, _ := s.CreateFolder(ctx, u.ID, nil, "p")
 	child, err := s.CreateFolder(ctx, u.ID, &parent.ID, "c")
 	if err != nil {
@@ -252,37 +253,49 @@ func TestQuotaRefreshKeepsWritesGoogleHasNotCounted(t *testing.T) {
 	}
 }
 
-func TestEmailLoginUnlimitedQuotaAndMigrations(t *testing.T) {
+func TestUnlimitedQuota(t *testing.T) {
 	s := storetest.New(t)
-	o, err := s.CreateUser(ctx, "boss", "boss@example.com", "h", store.RoleOwner, store.UnlimitedQuota)
+	o, err := s.CreateUser(ctx, "boss", "h", store.RoleOwner, store.UnlimitedQuota)
 	if err != nil {
 		t.Fatal(err)
-	}
-	if got, err := s.UserByLogin(ctx, "boss@example.com"); err != nil || got.ID != o.ID {
-		t.Fatalf("by email: %v", err)
-	}
-	if got, err := s.UserByLogin(ctx, "boss"); err != nil || got.ID != o.ID {
-		t.Fatalf("by username: %v", err)
-	}
-	if _, err := s.CreateUser(ctx, "other", "boss@example.com", "h", store.RoleUser, 0); !errors.Is(err, store.ErrEmailTaken) {
-		t.Fatalf("duplicate email: %v", err)
-	}
-	for _, name := range []string{"a", "b"} { // users without email never collide
-		if _, err := s.CreateUser(ctx, "noemail-"+name, "", "h", store.RoleUser, 0); err != nil {
-			t.Fatal(err)
-		}
 	}
 	if err := s.ReserveQuota(ctx, o.ID, 1<<50); err != nil {
 		t.Fatalf("unlimited quota refused a reservation: %v", err)
 	}
-	if n, err := s.UserCount(ctx); err != nil || n != 3 {
-		t.Fatalf("count = %d %v", n, err)
+}
+
+// Accounts from 0.9.0 had an email address; the migration removes the field
+// and its unique index.
+func TestUserEmailMigration(t *testing.T) {
+	s := storetest.New(t)
+	u, _ := s.CreateUser(ctx, "legacy", "h", store.RoleOwner, store.UnlimitedQuota)
+	if _, err := s.DB.Collection("users").UpdateOne(ctx, bson.M{"_id": u.ID}, bson.M{"$set": bson.M{"email": "legacy@example.com"}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.DB.Collection("users").Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{Key: "email", Value: 1}},
+		Options: options.Index().SetName("email_unique").SetUnique(true).SetPartialFilterExpression(bson.M{"email": bson.M{"$type": "string"}})}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ReapplyMigrations(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if n, _ := s.DB.Collection("users").CountDocuments(ctx, bson.M{"email": bson.M{"$exists": true}}); n != 0 {
+		t.Fatal("email addresses kept")
+	}
+	specs, _ := s.DB.Collection("users").Indexes().ListSpecifications(ctx)
+	for _, sp := range specs {
+		if sp.Name == "email_unique" {
+			t.Fatal("email index kept")
+		}
+	}
+	if err := s.ReapplyMigrations(ctx); err != nil { // idempotent: the index is already gone
+		t.Fatal(err)
 	}
 }
 
 func TestOwnerQuotaMigration(t *testing.T) {
 	s := storetest.New(t)
-	o, _ := s.CreateUser(ctx, "legacy-owner", "", "h", store.RoleOwner, 5<<30) // created before the change
+	o, _ := s.CreateUser(ctx, "legacy-owner", "h", store.RoleOwner, 5<<30) // created before the change
 	if _, err := s.DB.Collection("settings").UpdateOne(ctx, bson.M{"_id": "instance"},
 		bson.M{"$pull": bson.M{"migrations": "2026-11-15-owner-unlimited-quota"}}); err != nil {
 		t.Fatal(err)

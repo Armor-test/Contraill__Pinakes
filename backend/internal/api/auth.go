@@ -22,17 +22,13 @@ var usernameRe = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{2,31}$`)
 
 type credentials struct {
 	Username string `json:"username"`
-	Email    string `json:"email,omitempty"`
 	Password string `json:"password"`
 }
 
 // validForRegistration normalizes the fields and checks them.
 func (c *credentials) validForRegistration() bool {
 	c.Username = strings.ToLower(strings.TrimSpace(c.Username))
-	c.Email = strings.ToLower(strings.TrimSpace(c.Email))
-	at := strings.IndexByte(c.Email, '@')
-	validEmail := len(c.Email) <= 254 && at > 0 && at < len(c.Email)-1 && !strings.ContainsAny(c.Email, " \t\r\n")
-	return usernameRe.MatchString(c.Username) && validEmail && auth.ValidPassword(c.Password)
+	return usernameRe.MatchString(c.Username) && auth.ValidPassword(c.Password)
 }
 
 // instance tells the login screen what to show. firstRun is true only when
@@ -90,7 +86,7 @@ func (s *Server) register(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if n == 0 {
-		u, err := s.Store.CreateUser(r.Context(), c.Username, c.Email, hash, store.RoleOwner, store.UnlimitedQuota)
+		u, err := s.Store.CreateUser(r.Context(), c.Username, hash, store.RoleOwner, store.UnlimitedQuota)
 		if err == nil {
 			slog.InfoContext(r.Context(), "owner account created", "username", u.Username)
 			s.audit(r, u.Username, "owner.register", u.Username, "")
@@ -112,7 +108,7 @@ func (s *Server) register(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusForbidden, "registration_closed")
 		return
 	}
-	u, err := s.Store.CreateUser(r.Context(), c.Username, c.Email, hash, store.RoleUser, s.Config.DefaultQuota)
+	u, err := s.Store.CreateUser(r.Context(), c.Username, hash, store.RoleUser, s.Config.DefaultQuota)
 	if err != nil {
 		fail(w, r, err)
 		return
@@ -138,7 +134,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusTooManyRequests, "rate_limited")
 		return
 	}
-	u, err := s.Store.UserByLogin(r.Context(), c.Username) // username or email
+	u, err := s.Store.UserByUsername(r.Context(), c.Username)
 	if errors.Is(err, store.ErrNotFound) {
 		auth.BurnPasswordCheck(c.Password)
 		writeError(w, http.StatusUnauthorized, "invalid_credentials")

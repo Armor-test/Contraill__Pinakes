@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
@@ -38,6 +39,16 @@ var migrations = []migration{
 		_, err := s.users().UpdateMany(ctx, bson.M{"role": RoleOwner, "quotaBytes": bson.M{"$gte": 0}},
 			bson.M{"$set": bson.M{"quotaBytes": UnlimitedQuota}})
 		return err
+	}},
+	{"2026-11-21-drop-user-email", func(ctx context.Context, s *Store) error {
+		// Accounts no longer have an email address; don't keep the old ones.
+		if _, err := s.users().UpdateMany(ctx, bson.M{"email": bson.M{"$exists": true}}, bson.M{"$unset": bson.M{"email": ""}}); err != nil {
+			return err
+		}
+		if err := s.users().Indexes().DropOne(ctx, "email_unique"); err != nil && !strings.Contains(err.Error(), "not found") {
+			return err
+		}
+		return nil
 	}},
 	{"2026-11-17-vault-opt-in", func(ctx context.Context, s *Store) error {
 		// The vault became opt-in; installations already using it keep it on.

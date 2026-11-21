@@ -67,7 +67,7 @@ func TestRestoreAfterTotalDatabaseLoss(t *testing.T) {
 	survivingDrive := drive.NewFakeDrive(0) // Google keeps the objects
 	pool := &storage.StaticPool{Providers: map[bson.ObjectID]drive.Provider{acc.ID: survivingDrive}}
 	old := &storage.Engine{Store: oldDB, Keys: master, Drives: pool}
-	owner, _ := oldDB.CreateUser(ctx, "owner", "", "hash", store.RoleOwner, 1<<40)
+	owner, _ := oldDB.CreateUser(ctx, "owner", "hash", store.RoleOwner, 1<<40)
 
 	big := make([]byte, format.ChunkSize+12345)
 	_, _ = rand.Read(big)
@@ -180,7 +180,7 @@ func source(t *testing.T) (*store.Store, *keys.Master, *storage.Engine, *store.U
 		t.Fatal(err)
 	}
 	e := &storage.Engine{Store: db, Keys: master, Drives: &storage.StaticPool{Providers: map[bson.ObjectID]drive.Provider{acc.ID: drive.NewFakeDrive(0)}}}
-	owner, _ := db.CreateUser(ctx, "owner", "", "hash", store.RoleOwner, store.UnlimitedQuota)
+	owner, _ := db.CreateUser(ctx, "owner", "hash", store.RoleOwner, store.UnlimitedQuota)
 	for i := range 3 {
 		put(t, e, owner.ID, "f"+string(rune('a'+i)), []byte("content"))
 	}
@@ -328,7 +328,7 @@ func TestRestoringAnOlderBundleIsReconciled(t *testing.T) {
 	google := drive.NewFakeDrive(0)
 	pool := &storage.StaticPool{Providers: map[bson.ObjectID]drive.Provider{acc.ID: google}}
 	old := &storage.Engine{Store: oldDB, Keys: master, Drives: pool}
-	owner, _ := oldDB.CreateUser(ctx, "owner", "", "hash", store.RoleOwner, store.UnlimitedQuota)
+	owner, _ := oldDB.CreateUser(ctx, "owner", "hash", store.RoleOwner, store.UnlimitedQuota)
 	kept := put(t, old, owner.ID, "kept.txt", []byte("in the backup and still there"))
 	deletedLater := put(t, old, owner.ID, "deleted-later.txt", []byte("in the backup, deleted afterwards"))
 	plain, err := Export(ctx, oldDB, master)

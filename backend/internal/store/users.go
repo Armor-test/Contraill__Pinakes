@@ -22,14 +22,12 @@ var (
 	ErrNotFound      = errors.New("not found")
 	ErrOwnerExists   = errors.New("owner already exists")
 	ErrUsernameTaken = errors.New("username taken")
-	ErrEmailTaken    = errors.New("email taken")
 	ErrQuotaExceeded = errors.New("quota exceeded")
 )
 
 type User struct {
 	ID           bson.ObjectID `bson:"_id" json:"id"`
 	Username     string        `bson:"username" json:"username"`
-	Email        string        `bson:"email,omitempty" json:"email,omitempty"`
 	PasswordHash string        `bson:"passwordHash" json:"-"`
 	Role         Role          `bson:"role" json:"role"`
 	Disabled     bool          `bson:"disabled" json:"disabled"`
@@ -48,11 +46,10 @@ const UnlimitedQuota int64 = -1
 
 // CreateUser inserts a user. At most one OWNER can ever exist: a unique partial
 // index makes concurrent first-owner registrations race-free (ErrOwnerExists).
-func (s *Store) CreateUser(ctx context.Context, username, email, passwordHash string, role Role, quota int64) (*User, error) {
+func (s *Store) CreateUser(ctx context.Context, username, passwordHash string, role Role, quota int64) (*User, error) {
 	u := &User{
 		ID:           bson.NewObjectID(),
 		Username:     username,
-		Email:        email,
 		PasswordHash: passwordHash,
 		Role:         role,
 		QuotaBytes:   quota,
@@ -62,8 +59,6 @@ func (s *Store) CreateUser(ctx context.Context, username, email, passwordHash st
 		switch {
 		case mongo.IsDuplicateKeyError(err) && strings.Contains(err.Error(), "single_owner"):
 			return nil, ErrOwnerExists
-		case mongo.IsDuplicateKeyError(err) && strings.Contains(err.Error(), "email"):
-			return nil, ErrEmailTaken
 		case mongo.IsDuplicateKeyError(err):
 			return nil, ErrUsernameTaken
 		}
@@ -77,14 +72,6 @@ func (s *Store) CreateUser(ctx context.Context, username, email, passwordHash st
 // an empty one.
 func (s *Store) UserCount(ctx context.Context) (int64, error) {
 	return s.users().CountDocuments(ctx, bson.M{})
-}
-
-// UserByLogin finds a user by username or, when login contains "@", by email.
-func (s *Store) UserByLogin(ctx context.Context, login string) (*User, error) {
-	if strings.Contains(login, "@") {
-		return s.findUser(ctx, bson.M{"email": login})
-	}
-	return s.findUser(ctx, bson.M{"username": login})
 }
 
 func (s *Store) HasOwner(ctx context.Context) (bool, error) {

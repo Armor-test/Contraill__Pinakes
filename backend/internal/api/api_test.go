@@ -90,7 +90,7 @@ func (c *client) must(want int, method, path string, body any) map[string]any {
 }
 
 func creds(user string) map[string]string {
-	return map[string]string{"username": user, "email": user + "@example.com", "password": "long enough password"}
+	return map[string]string{"username": user, "password": "long enough password"}
 }
 
 // owner registers the first account, which becomes the Owner.
@@ -119,22 +119,19 @@ func TestFirstRegistrationBecomesOwner(t *testing.T) {
 	if inst := e.client().must(200, "GET", "/api/v1/instance", nil); inst["firstRun"] != true {
 		t.Fatalf("fresh install: %v", inst)
 	}
-	e.client().must(400, "POST", "/api/v1/auth/register", map[string]string{"username": "owner", "email": "not-an-email", "password": "long enough password"})
+	e.client().must(400, "POST", "/api/v1/auth/register", map[string]string{"username": "no spaces allowed", "password": "long enough password"})
 	owner := e.owner()
 	me := owner.must(200, "GET", "/api/v1/auth/me", nil)
-	if me["email"] != "owner@example.com" || me["quotaBytes"] != float64(-1) {
-		t.Fatalf("owner = %v (want email and unlimited quota)", me)
+	if _, ok := me["email"]; ok || me["quotaBytes"] != float64(-1) {
+		t.Fatalf("owner = %v (want no email and unlimited quota)", me)
 	}
 	if inst := e.client().must(200, "GET", "/api/v1/instance", nil); inst["firstRun"] != false || inst["registrationOpen"] != false {
 		t.Fatalf("after owner: %v", inst)
 	}
 	e.client().must(403, "POST", "/api/v1/auth/register", creds("second")) // closed by default
-	// Sign in with the email address as well as the username.
-	e.client().must(200, "POST", "/api/v1/auth/login", map[string]string{"username": "OWNER@example.com", "password": "long enough password"})
+	e.client().must(200, "POST", "/api/v1/auth/login", map[string]string{"username": "OWNER", "password": "long enough password"})
 	owner.must(200, "PATCH", "/api/v1/admin/settings", map[string]bool{"registrationOpen": true})
-	dup := creds("someoneelse")
-	dup["email"] = "owner@example.com"
-	e.client().must(409, "POST", "/api/v1/auth/register", dup)
+	e.client().must(409, "POST", "/api/v1/auth/register", creds("owner")) // username taken
 }
 
 func TestConcurrentFirstRegistrationsCreateOneOwner(t *testing.T) {
@@ -171,7 +168,7 @@ func TestConcurrentFirstRegistrationsCreateOneOwner(t *testing.T) {
 func TestExistingAccountsWithoutOwnerAreNotClaimable(t *testing.T) {
 	e := newEnv(t)
 	// e.g. a restored or hand-edited database: accounts exist, none is Owner.
-	if _, err := e.api.Store.CreateUser(context.Background(), "someone", "", "h", store.RoleUser, 0); err != nil {
+	if _, err := e.api.Store.CreateUser(context.Background(), "someone", "h", store.RoleUser, 0); err != nil {
 		t.Fatal(err)
 	}
 	if inst := e.client().must(200, "GET", "/api/v1/instance", nil); inst["firstRun"] != false {
@@ -186,7 +183,7 @@ func TestUnavailableDatabaseIsNotAFreshInstall(t *testing.T) {
 	defer srv.Close()
 	for _, req := range []struct{ method, path, body string }{
 		{"GET", "/api/v1/instance", ""},
-		{"POST", "/api/v1/auth/register", `{"username":"owner","email":"o@example.com","password":"long enough password"}`},
+		{"POST", "/api/v1/auth/register", `{"username":"owner","password":"long enough password"}`},
 	} {
 		r, _ := http.NewRequest(req.method, srv.URL+req.path, strings.NewReader(req.body))
 		r.Header.Set("Content-Type", "application/json")

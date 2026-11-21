@@ -64,10 +64,9 @@ paths:
           application/json:
             schema:
               type: object
-              required: [username, email, password]
+              required: [username, password]
               properties:
-                username: { type: string }
-                email: { type: string, format: email }
+                username: { type: string, description: "3–32 characters: lower-case letters, digits, '.', '_' or '-'" }
                 password: { type: string, format: password, minLength: 6 }
       responses:
         "201": { $ref: "#/components/responses/Me" }
@@ -1017,7 +1016,6 @@ components:
         username: { type: string }
         role: { type: string, enum: [OWNER, USER] }
         disabled: { type: boolean }
-        email: { type: string, format: email }
         quotaBytes: { type: integer, format: int64, description: "Logical limit, not reserved physical space; -1 = unlimited (Owner default)" }
         usedBytes: { type: integer, format: int64 }
         reservedBytes: { type: integer, format: int64, description: Held by uploads in progress }

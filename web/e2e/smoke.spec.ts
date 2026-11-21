@@ -18,8 +18,11 @@ test('first registration, upload, download, share with password and limit, langu
   // A fresh server: the first registration (no token) becomes the owner.
   await expect(page.getByRole('heading', { name: 'Create the owner account' })).toBeVisible()
   await page.getByLabel('Username').fill('owner')
-  await page.getByLabel('Email').fill('owner@example.com')
-  await page.getByLabel('Password').fill('e2e owner password')
+  await page.getByLabel('Password', { exact: true }).fill('e2e owner password')
+  await page.getByLabel('Repeat password').fill('e2e owner passwort')
+  await page.getByRole('button', { name: 'Create the owner account' }).click()
+  await expect(page.getByRole('alert')).toHaveText('The passwords do not match.') // nothing is sent
+  await page.getByLabel('Repeat password').fill('e2e owner password')
   await page.getByRole('button', { name: 'Create the owner account' }).click()
 
   // Folder + upload through the UI, then a byte-exact download.
@@ -76,7 +79,7 @@ test('first registration, upload, download, share with password and limit, langu
 
   await page.getByRole('button', { name: 'Sign out' }).click()
   await expect(page.getByRole('heading', { name: 'Sign in' })).toBeVisible() // registration is closed now
-  await page.getByLabel('Username or email').fill('owner@example.com')
+  await page.getByLabel('Username').fill('owner')
   await page.getByLabel('Password').fill('e2e owner password')
   await page.getByRole('button', { name: 'Sign in' }).click()
   await nav('Files').click()
@@ -85,7 +88,7 @@ test('first registration, upload, download, share with password and limit, langu
 
 async function signIn(page: Page) {
   await page.goto('/')
-  await page.getByLabel('Username or email').fill('owner@example.com')
+  await page.getByLabel('Username').fill('owner')
   await page.getByLabel('Password').fill('e2e owner password')
   await page.getByRole('button', { name: 'Sign in' }).click()
   await expect(page.getByRole('link', { name: 'Storage pool', exact: true })).toBeVisible()

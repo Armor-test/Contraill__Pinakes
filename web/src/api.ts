@@ -3,7 +3,6 @@ import { isKey, type T } from './i18n'
 export type User = {
   id: string
   username: string
-  email?: string
   role: 'OWNER' | 'USER'
   disabled: boolean
   quotaBytes: number

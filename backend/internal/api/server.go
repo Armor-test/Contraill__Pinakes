@@ -166,8 +166,6 @@ func fail(w http.ResponseWriter, r *http.Request, err error) {
 		writeError(w, http.StatusNotFound, "not_found")
 	case errors.Is(err, store.ErrUsernameTaken):
 		writeError(w, http.StatusConflict, "username_taken")
-	case errors.Is(err, store.ErrEmailTaken):
-		writeError(w, http.StatusConflict, "email_taken")
 	case errors.Is(err, store.ErrOwnerExists):
 		writeError(w, http.StatusConflict, "owner_exists")
 	case errors.Is(err, store.ErrJobActive):

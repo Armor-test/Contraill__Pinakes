@@ -6,8 +6,9 @@ Pinakes follows [semantic versioning](https://semver.org). Until 1.0.0, minor re
 
 Fixes found while deploying to a Raspberry Pi (CasaOS on Debian 13).
 
-**Migrations:** none.
+**Migrations:** `2026-11-21-drop-user-email` (removes the email address from existing accounts and its index).
 
+- **Accounts have no email address any more.** Registration asks for a username and the password twice (the form is not sent until they match); sign-in is by username only. The address was only used as an alternative login name, never verified or written to.
 - **MongoDB failed to start after any restart** (host reboot, CasaOS Stop/Start): the keyfile from the previous start belongs to `mongodb`, and with Debian's `fs.protected_regular=2` not even root may reopen it in `/tmp`. The entrypoint now removes it first. This is what left earlier Pi installations broken.
 - **CasaOS rewrites the app definition** when its settings dialog saves, dropping Compose's `$$` escaping (the health check then ran with an empty user and password) and writing environment values into the file. The MongoDB entrypoint and health check now live in script files (`/DATA/AppData/pinakes/mongo-scripts`), the definition is installed `0600`, and MongoDB is pinned to 8.0.
 - **Secrets split:** the MongoDB root password moved to a root-only `mongo.env` read only by the database container; the app's `secrets.env` holds just its own database password and the Google client. Existing installs are migrated by `make deploy`.

@@ -4,7 +4,7 @@
 
 1. Start Pinakes (`make up`, `make deploy REMOTE=<host>` for CasaOS, or your own Compose setup) and wait until the app reports healthy.
 2. Open the web UI over your private address (for example `http://<server>:8080` on your LAN or Tailscale).
-3. A fresh server shows **Create the owner account**. Enter a username, an email address and a password (at least 6 characters).
+3. A fresh server shows **Create the owner account**. Enter a username and a password (at least 6 characters), and type the password a second time; the form is not sent until both match. Accounts have no email address: you sign in with the username.
 
 The first account becomes the **owner**. There is no setup token, CLI step or invitation code: on a fresh installation, whoever opens the UI first becomes the owner. Keep the server private (LAN or Tailscale) until you have registered. Pinakes never opens itself to the internet.
 

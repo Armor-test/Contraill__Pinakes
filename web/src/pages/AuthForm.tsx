@@ -12,7 +12,11 @@ export function AuthForm({ mode, onDone, onSwitch }: { mode: Mode; onDone: (u: U
 
   async function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault()
-    const f = Object.fromEntries(new FormData(e.currentTarget)) as Record<string, string>
+    const { password2, ...f } = Object.fromEntries(new FormData(e.currentTarget)) as Record<string, string>
+    if (mode !== 'login' && f.password !== password2) {
+      setError(t('auth.passwordMismatch'))
+      return
+    }
     setBusy(true)
     setError('')
     try {
@@ -29,15 +33,9 @@ export function AuthForm({ mode, onDone, onSwitch }: { mode: Mode; onDone: (u: U
       <h2>{title}</h2>
       {mode === 'first' && <p className="muted">{t('auth.firstHint')}</p>}
       <label className="field">
-        {mode === 'login' ? t('auth.usernameOrEmail') : t('auth.username')}
+        {t('auth.username')}
         <input name="username" required autoComplete="username" />
       </label>
-      {mode !== 'login' && (
-        <label className="field">
-          {t('auth.email')}
-          <input name="email" type="email" required autoComplete="email" />
-        </label>
-      )}
       <label className="field">
         {t('auth.password')}
         <input
@@ -48,6 +46,12 @@ export function AuthForm({ mode, onDone, onSwitch }: { mode: Mode; onDone: (u: U
           autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
         />
       </label>
+      {mode !== 'login' && (
+        <label className="field">
+          {t('auth.password2')}
+          <input name="password2" type="password" required minLength={6} autoComplete="new-password" />
+        </label>
+      )}
       {error && <p role="alert">{error}</p>}
       <button className="btn primary" disabled={busy}>{title}</button>
       {mode === 'login' && <p className="muted" style={{ margin: 0, fontSize: 12.5 }}>{t('auth.forgot')}</p>}

@@ -40,7 +40,7 @@ func newEnv(t *testing.T) *env {
 		t.Fatal(err)
 	}
 	fake := drive.NewFakeDrive(0)
-	owner, err := st.CreateUser(ctx, "alice", "", "h", store.RoleUser, 1<<40)
+	owner, err := st.CreateUser(ctx, "alice", "h", store.RoleUser, 1<<40)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -232,7 +232,7 @@ func TestWrongMasterKeyCannotDecrypt(t *testing.T) {
 
 func TestOwnerIsolationAndQuota(t *testing.T) {
 	v := newEnv(t)
-	bob, _ := v.e.Store.CreateUser(ctx, "bob", "", "h", store.RoleUser, 10)
+	bob, _ := v.e.Store.CreateUser(ctx, "bob", "h", store.RoleUser, 10)
 	if _, err := v.e.CreateUpload(ctx, bob.ID, nil, "big", 11); !errors.Is(err, store.ErrQuotaExceeded) {
 		t.Fatalf("over-quota upload: %v", err)
 	}
@@ -477,7 +477,7 @@ func TestTransientAuthAndOutagesDoNotRequireReauthorization(t *testing.T) {
 	if err := st.CreateDrive(ctx, acc); err != nil {
 		t.Fatal(err)
 	}
-	owner, _ := st.CreateUser(ctx, "o", "", "h", store.RoleOwner, store.UnlimitedQuota)
+	owner, _ := st.CreateUser(ctx, "o", "h", store.RoleOwner, store.UnlimitedQuota)
 	e := &Engine{Store: st, Keys: master, Drives: pool}
 	put := func() error {
 		data := randomBytes(64)

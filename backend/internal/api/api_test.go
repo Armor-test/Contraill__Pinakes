@@ -432,7 +432,7 @@ func TestSessionsListAndRevoke(t *testing.T) {
 	phone := e.client()
 	phone.must(200, "POST", "/api/v1/auth/login", map[string]string{"username": "owner", "password": "long enough password"})
 	tablet := e.client()
-	tablet.must(200, "POST", "/api/v1/auth/login", map[string]string{"username": "owner@example.com", "password": "long enough password"})
+	tablet.must(200, "POST", "/api/v1/auth/login", map[string]string{"username": "OWNER", "password": "long enough password"})
 	alice, _ := e.user(laptop, "alice")
 
 	var list []map[string]any

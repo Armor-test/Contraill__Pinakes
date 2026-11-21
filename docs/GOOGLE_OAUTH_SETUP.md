@@ -41,7 +41,7 @@ PINAKES_GOOGLE_CLIENT_ID=<client id>.apps.googleusercontent.com
 PINAKES_GOOGLE_CLIENT_SECRET=<client secret>
 ```
 
-Keep them out of version control. On CasaOS, `make deploy` copies `~/.config/pinakes/google-oauth.env` to a root-only `/DATA/AppData/pinakes/secrets.env`. You can also set the variables in the CasaOS app settings.
+Keep them out of version control. On CasaOS, `make deploy` writes them from `~/.config/pinakes/google-oauth.env` to `/DATA/AppData/pinakes/secrets/google_client_id` and `google_client_secret` (readable only by the app). You can also set the two variables in the CasaOS app settings.
 
 ## 5. Connect a Drive (no domain needed)
 

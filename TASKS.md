@@ -96,7 +96,7 @@ Argon2id, session cookies, CSRF, login rate limit, per-user ownership, atomic qu
 
 ## Phase B — Raspberry Pi deployment (done 2026-11-21)
 - [x] Inspected the broken install read-only: database empty (0 users, drives, files, vault). Root cause: MongoDB couldn't restart (`fs.protected_regular=2` blocked rewriting the previous keyfile); CasaOS had also rewritten the definition (`$$` lost → empty health-check credentials, `mongo:9.0`, secrets written into a 0644 file)
-- [x] Fixes (0.9.1): keyfile removed before recreation; MongoDB entrypoint/health check as mounted scripts; definition 0600; MongoDB pinned to 8.0; root password only in `mongo.env`; `SKIP_DUMP`
+- [x] Fixes (0.9.1): keyfile removed before recreation; MongoDB entrypoint/health check baked into a `pinakes-mongo` image; self-contained definition (init container generates passwords into the secrets directory, `*_FILE`); images published to GHCR by CI; `SKIP_DUMP`
 - [x] Fresh install per the user's instruction (no backup; leaked passwords rotated; old key and empty database removed); first-run state left for the real Owner (Phase C)
 - [x] Verified on the Pi: health, version, CSP, read-only root, no capabilities, no-new-privileges, log rotation, app without the root password; CasaOS sees one app with the inline icon; CasaOS Stop/Start/Restart and a reboot-like restart keep the master key and data; CasaOS Update leaves the app untouched
 - [x] Full Playwright suite against a throwaway stack on the Pi (6/6); clean-install DR drill on a throwaway stack (backup → wipe → dry run → restore → old password → file listed); `make rollback`

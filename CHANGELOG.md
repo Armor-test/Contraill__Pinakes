@@ -10,10 +10,12 @@ Fixes found while deploying to a Raspberry Pi (CasaOS on Debian 13).
 
 - **Accounts have no email address any more.** Registration asks for a username and the password twice (the form is not sent until they match); sign-in is by username only. The address was only used as an alternative login name, never verified or written to.
 - **MongoDB failed to start after any restart** (host reboot, CasaOS Stop/Start): the keyfile from the previous start belongs to `mongodb`, and with Debian's `fs.protected_regular=2` not even root may reopen it in `/tmp`. The entrypoint now removes it first. This is what left earlier Pi installations broken.
-- **CasaOS rewrites the app definition** when its settings dialog saves, dropping Compose's `$$` escaping (the health check then ran with an empty user and password) and writing environment values into the file. The MongoDB entrypoint and health check now live in script files (`/DATA/AppData/pinakes/mongo-scripts`), the definition is installed `0600`, and MongoDB is pinned to 8.0.
-- **Secrets split:** the MongoDB root password moved to a root-only `mongo.env` read only by the database container; the app's `secrets.env` holds just its own database password and the Google client. Existing installs are migrated by `make deploy`.
+- **CasaOS rewrites the app definition** when its settings dialog saves, dropping Compose's `$$` escaping (the health check then ran with an empty user and password) and writing environment values into the file. The MongoDB entrypoint and health check are now part of a `pinakes-mongo` image (mongo:8.0 plus two scripts), so the definition has no inline shell.
+- **Self-contained CasaOS app:** a one-shot `pinakes-init` container prepares the data directory and generates the database passwords into `/DATA/AppData/pinakes/secrets` (files read via `*_FILE` variables, never placed in the definition; the app can't read the root password). Nothing is prepared on the host any more.
+- **Published images:** CI pushes `ghcr.io/contraill/pinakes` and `ghcr.io/contraill/pinakes-mongo` (arm64 and amd64) after the tests pass on `main`. Once they are public, CasaOS installs from the file and updates with its own Update button; until then `make deploy` builds them on the host under the same names.
+- `PINAKES_*_FILE` variables for the database password and the Google client; `pinakes init`.
 - `make deploy SKIP_DUMP=1` skips the pre-upgrade database dump (the previous image is still kept for `make rollback`).
-- Removed the one-time pre-authentication migration script (`enable-mongo-auth.sh`); no such installation remains.
+- Removed `secrets.sh` and the one-time pre-authentication migration script; no such installation remains.
 
 ## 0.9.0 — 2026-11-20
 

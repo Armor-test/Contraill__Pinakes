@@ -4,26 +4,36 @@ Pinakes runs as two containers: the app (a single Go binary serving the API and 
 
 ## CasaOS (Raspberry Pi or any Linux host)
 
-From a development machine with Go, Node and SSH access to the host:
+`deploy/casaos/docker-compose.yml` is a self-contained CasaOS app: nothing has to be prepared on the host. On first start, a one-shot `pinakes-init` container gives the data directory to the app user and generates the database passwords. It never replaces them.
+
+Every push to `main` that passes the tests publishes multi-arch images (arm64 and amd64):
+
+- `ghcr.io/contraill/pinakes:latest`, also tagged with the version and `sha-<commit>`,
+- `ghcr.io/contraill/pinakes-mongo:8.0`.
+
+**With public images**, install and update from CasaOS itself:
+
+1. Open App Store → Custom Install → Import, and paste the file.
+2. To update later, use CasaOS's **Update** button: it pulls the latest images and recreates the containers on the same data.
+
+**While the images are private** (the repository's current state), CasaOS can't pull them. Install and update from a development machine with Go, Node and SSH access instead:
 
 ```sh
 make deploy REMOTE=<ssh-host>
 ```
 
-This cross-compiles for arm64 and ships the files. It then saves the running image and a database dump (see [Upgrades](#upgrades)) and builds `pinakes:local` on the host. Finally it installs the CasaOS app definition at `/var/lib/casaos/apps/pinakes` and starts it on port 8080.
+This cross-compiles for arm64 and builds both images on the host under the same `ghcr.io/...` names, so nothing changes when the images become public. Before that it saves the running image and a database dump (see [Upgrades](#upgrades)). It then installs the app definition (mode 0600) and starts it on port 8080 without pulling. It also writes the Google OAuth client from `~/.config/pinakes/google-oauth.env` into the secrets directory, if that file exists.
 
 | Path on the host | Contents |
 |---|---|
 | `/DATA/AppData/pinakes/data` | `master.key` (owned by uid 65532, mode 0700 directory) |
 | `/DATA/AppData/pinakes/mongo` | MongoDB data |
-| `/DATA/AppData/pinakes/mongo.env` | root-only (0600), read by the database container only: MongoDB root and app passwords, generated on first deploy |
-| `/DATA/AppData/pinakes/secrets.env` | root-only (0600), read by the app: its own database password and the Google OAuth client (from `~/.config/pinakes/google-oauth.env` on the development machine, if present) |
-| `/DATA/AppData/pinakes/mongo-scripts` | MongoDB entrypoint and health check (from `deploy/casaos/mongo`) |
+| `/DATA/AppData/pinakes/secrets` | `mongo_root_password` (uid 999, the image's `mongodb` user, 0400; only the database container can read it), `mongo_app_password` (uid 65532, 0400), and optionally `google_client_id` / `google_client_secret` (uid 65532, 0400) |
 | `/DATA/AppData/pinakes/backups` | root-only: pre-upgrade database dumps (last 3) |
 
-CasaOS shows one app, *Pinakes*, with Start, Stop and Restart. The icon is embedded in the app definition, so it doesn't depend on the host's address. CasaOS's own *Update* reports the app as up to date (the image is built locally); update with `make deploy`.
+CasaOS shows one app, *Pinakes*, with Start, Stop, Restart and Update. The icon is embedded in the app definition, so it doesn't depend on the host's address.
 
-**Don't change Pinakes through CasaOS's app settings dialog.** Saving there rewrites `/var/lib/casaos/apps/pinakes/docker-compose.yml`: it copies environment values, secrets included, into the file and re-serializes the definition. Change settings in the repository (or `secrets.env`) and run `make deploy`, which also restores the file's `0600` mode.
+**Settings** are environment variables of the `pinakes` service, for example `PINAKES_COOKIE_SECURE` or the Google client. Change them in CasaOS's app settings or in the file. CasaOS rewrites the definition when its settings dialog saves: it writes the values into the file and resets its mode. This is harmless now, because no password lives in the definition; the database passwords are only in the secrets directory. To keep the Google client secret out of the definition too, put it in `secrets/google_client_secret` instead of the variable.
 
 On Raspberry Pi OS and Debian for the Pi, the kernel's memory cgroup is off by default, so Docker ignores the memory limits ("Limitation discarded"); `GOMEMLIMIT` still bounds the app's heap. To enforce the limits, add `cgroup_enable=memory cgroup_memory=1` to the kernel command line and reboot.
 
@@ -71,7 +81,7 @@ If it did, the older binary may not understand the migrated data. In that case, 
 ```sh
 sudo docker stop pinakes
 sudo sh -c 'docker exec -i pinakes-mongo sh -c '"'"'mongorestore --quiet --drop --archive --gzip \
-  -u "$MONGO_INITDB_ROOT_USERNAME" -p "$MONGO_INITDB_ROOT_PASSWORD" --authenticationDatabase admin'"'"' \
+  -u "$MONGO_INITDB_ROOT_USERNAME" -p "$(cat "$MONGO_INITDB_ROOT_PASSWORD_FILE")" --authenticationDatabase admin'"'"' \
   < /DATA/AppData/pinakes/backups/pre-upgrade-<time>.archive.gz'
 sudo docker start pinakes
 ```

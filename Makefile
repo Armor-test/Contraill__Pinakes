@@ -45,33 +45,30 @@ build-arm64:   ## Cross-compile the backend and build the SPA locally
 	cd web && npm run build
 	mkdir -p build/data
 
-# Ships prebuilt files and builds the tiny runtime image pinakes:local on
-# $(REMOTE), after saving the running image and a database dump (pre-upgrade.sh).
+# Ships prebuilt files and builds the runtime images on $(REMOTE) under the
+# names the CasaOS definition uses (ghcr.io/contraill/...), after saving the
+# running image and a database dump (pre-upgrade.sh; SKIP_DUMP=1 skips the dump).
+# Once the registry images are public, CasaOS's Update pulls them instead.
+IMAGE = ghcr.io/contraill/pinakes:latest
+MONGO_IMAGE = ghcr.io/contraill/pinakes-mongo:8.0
+SKIP_DUMP ?=
 ship: need-remote build-arm64
 	rsync -az --delete --relative build/pinakes build/data web/dist deploy compose.yaml $(REMOTE):$(REMOTE_DIR)/
 	ssh $(REMOTE) 'sudo SKIP_DUMP=$(SKIP_DUMP) sh $(REMOTE_DIR)/deploy/casaos/pre-upgrade.sh'
-	ssh $(REMOTE) 'cd $(REMOTE_DIR) && docker build -q -t pinakes:local -f deploy/Dockerfile.prebuilt . >/dev/null'
+	ssh $(REMOTE) 'cd $(REMOTE_DIR) && docker build -q -t pinakes:local -t $(IMAGE) -f deploy/Dockerfile.prebuilt . >/dev/null && \
+	  docker build -q -t pinakes-mongo:local -t $(MONGO_IMAGE) deploy/mongo >/dev/null'
 
 SECRETS ?= $(HOME)/.config/pinakes/google-oauth.env
-SKIP_DUMP ?=
-APPDATA = /DATA/AppData/pinakes
-# The CasaOS icon is inlined, so it shows whatever address the dashboard is opened from.
-ICON_URI = data:image/svg+xml;base64,$(shell base64 -w0 web/public/icon.svg)
 deploy: ship   ## Install/update the CasaOS app on $(REMOTE) (port 8080)
-	@{ [ -f "$(SECRETS)" ] && cat "$(SECRETS)"; true; } | ssh $(REMOTE) 'sudo sh $(REMOTE_DIR)/deploy/casaos/secrets.sh $(APPDATA)'
-	ssh $(REMOTE) 'sed "s|__ICON__|$(ICON_URI)|g" $(REMOTE_DIR)/deploy/casaos/docker-compose.yml | \
-	  sudo install -D -m 0600 /dev/stdin /var/lib/casaos/apps/pinakes/docker-compose.yml && \
-	  sudo install -d -m 0755 $(APPDATA)/mongo-scripts && \
-	  sudo install -m 0644 $(REMOTE_DIR)/deploy/casaos/mongo/entrypoint.sh $(REMOTE_DIR)/deploy/casaos/mongo/healthcheck.sh $(APPDATA)/mongo-scripts/ && \
-	  sudo mkdir -p $(APPDATA)/mongo $(APPDATA)/data && \
-	  sudo chown 65532:65532 $(APPDATA)/data && sudo chmod 700 $(APPDATA)/data && \
-	  sudo docker compose -p pinakes -f /var/lib/casaos/apps/pinakes/docker-compose.yml up -d --wait'
+	@{ [ -f "$(SECRETS)" ] && cat "$(SECRETS)"; true; } | ssh $(REMOTE) 'sudo sh $(REMOTE_DIR)/deploy/casaos/google-client.sh /DATA/AppData/pinakes/secrets'
+	ssh $(REMOTE) 'sudo install -D -m 0600 $(REMOTE_DIR)/deploy/casaos/docker-compose.yml /var/lib/casaos/apps/pinakes/docker-compose.yml && \
+	  sudo docker compose -p pinakes -f /var/lib/casaos/apps/pinakes/docker-compose.yml up -d --wait --pull never'
 
 # Puts the image from before the last deploy back. The database is left as it
 # is; see docs/DEPLOYMENT.md for when the pre-upgrade dump must be restored too.
 rollback: need-remote ## Return $(REMOTE) to the previous image
-	ssh $(REMOTE) 'sudo docker image inspect pinakes:previous >/dev/null && sudo docker tag pinakes:previous pinakes:local && \
-	  sudo docker compose -p pinakes -f /var/lib/casaos/apps/pinakes/docker-compose.yml up -d --wait --force-recreate pinakes'
+	ssh $(REMOTE) 'sudo docker image inspect pinakes:previous >/dev/null && sudo docker tag pinakes:previous $(IMAGE) && \
+	  sudo docker compose -p pinakes -f /var/lib/casaos/apps/pinakes/docker-compose.yml up -d --wait --pull never --force-recreate pinakes'
 
 E2E_REMOTE = cd $(REMOTE_DIR) && $(THROWAWAY_DB) PINAKES_COOKIE_SECURE=false PINAKES_PORT=8081 PINAKES_FAKE_DRIVE=1 docker compose -p pinakes-e2e
 e2e-remote: ship ## Throwaway stack on $(REMOTE):8081, Playwright runs locally

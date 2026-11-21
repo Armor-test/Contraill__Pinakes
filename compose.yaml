@@ -1,20 +1,17 @@
 services:
   mongo:
-    image: mongo:8.0
+    # mongo:8.0 plus the keyfile entrypoint and the health check (deploy/mongo),
+    # the same image the CasaOS installation runs.
+    build: ./deploy/mongo
+    image: ${PINAKES_MONGO_IMAGE:-pinakes-mongo:local}
     # MongoDB's recommended file-handle limit; WiredTiger aborts on EMFILE.
     ulimits:
       nofile: { soft: 64000, hard: 64000 }
-    # Auth on a single-member replica set needs a keyFile; members never change,
-    # so a fresh one is generated at every start and never stored.
-    # The old keyfile is removed first: after a restart it belongs to mongodb, and
-    # fs.protected_regular keeps even root from reopening it in the sticky /tmp.
-    entrypoint: ["bash", "-c", "rm -f /tmp/keyfile && head -c 756 /dev/urandom | base64 > /tmp/keyfile && chmod 400 /tmp/keyfile && chown 999:999 /tmp/keyfile && exec docker-entrypoint.sh \"$$@\"", "--"]
-    command: ["mongod", "--replSet", "rs0", "--bind_ip_all", "--keyFile", "/tmp/keyfile", "--wiredTigerCacheSizeGB", "0.25"]
     environment:
       MONGO_INITDB_ROOT_USERNAME: pinakes
       MONGO_INITDB_ROOT_PASSWORD: ${PINAKES_MONGO_ROOT_PASSWORD:?set PINAKES_MONGO_ROOT_PASSWORD (make up writes one to .env)}
       PINAKES_MONGO_PASSWORD: ${PINAKES_MONGO_PASSWORD:?set PINAKES_MONGO_PASSWORD (make up writes one to .env)} # the health check creates pinakes_app with it
-    # WiredTiger's cache is capped at 0.25 GB (command); the rest is headroom.
+    # WiredTiger's cache is capped at 0.25 GB (image command); the rest is headroom.
     mem_limit: 1g
     # The entrypoint drops to the mongodb user itself; nothing may gain privileges after that.
     security_opt: ["no-new-privileges:true"]
@@ -23,17 +20,9 @@ services:
       options: { max-size: "10m", max-file: "3" }
     volumes:
       - mongo-data:/data/db
-    # Not published to the host. Initiates the single-node replica set on first
-    # boot and reports healthy only once this node is a writable primary.
+    # Not published to the host. Healthy once this node is a writable primary.
     healthcheck:
-      test:
-        - CMD-SHELL
-        - >-
-          mongosh --quiet -u "$$MONGO_INITDB_ROOT_USERNAME" -p "$$MONGO_INITDB_ROOT_PASSWORD" --authenticationDatabase admin
-          --eval "if (!db.hello().isWritablePrimary) { try { rs.initiate({_id: 'rs0', members: [{_id: 0, host: 'mongo:27017'}]}) } catch (e) {} quit(1) }
-          const a = db.getSiblingDB('admin');
-          if (!a.getUser('pinakes_app')) a.createUser({user: 'pinakes_app', pwd: process.env.PINAKES_MONGO_PASSWORD,
-          roles: [{role: 'readWrite', db: 'pinakes'}]})"
+      test: ["CMD", "/pinakes/healthcheck.sh"]
       interval: 5s
       timeout: 10s
       retries: 30

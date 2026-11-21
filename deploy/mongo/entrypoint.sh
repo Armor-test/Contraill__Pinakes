@@ -1,8 +1,7 @@
 #!/bin/bash
-# Entrypoint for pinakes-mongo. Auth on a single-member replica set needs a
-# keyFile; members never change, so a fresh one is generated at every start and
-# never stored. Kept in a file (not inline in the app definition) because
-# CasaOS rewrites the definition and drops Compose's `$$` escaping.
+# Entrypoint of pinakes-mongo (mongo:8.0 plus these scripts).
+# Auth on a single-member replica set needs a keyFile; members never change,
+# so a fresh one is generated at every start and never stored.
 set -euo pipefail
 # The previous start's keyfile survives a restart and belongs to mongodb; with
 # fs.protected_regular (Debian's default) even root may not reopen it for

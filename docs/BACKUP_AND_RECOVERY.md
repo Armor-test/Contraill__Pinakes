@@ -38,7 +38,7 @@ The drill below has been run end to end. Use a **fresh** installation: restore r
 **Check first.** Adding `--dry-run` to the restore command below decrypts and validates the bundle and writes nothing. It checks the format, the key, the checksums and the version, and that the target database is empty. It then prints what a restore would load:
 
 ```sh
-… pinakes:local restore --dry-run < pinakes-recovery-….json
+… ghcr.io/contraill/pinakes:latest restore --dry-run < pinakes-recovery-….json
 ```
 
 1. Install Pinakes (`make deploy REMOTE=<host>` or the CasaOS app) and let it start once. Don't create an owner.
@@ -53,14 +53,15 @@ The drill below has been run end to end. Use a **fresh** installation: restore r
    ```sh
    sudo docker run --rm -i --network pinakes_default \
      -v /DATA/AppData/pinakes/data:/data \
-     --env-file /DATA/AppData/pinakes/secrets.env \
+     -v /DATA/AppData/pinakes/secrets:/secrets:ro \
+     -e PINAKES_MONGO_PASSWORD_FILE=/secrets/mongo_app_password \
      -e PINAKES_MONGO_USERNAME=pinakes_app \
      -e PINAKES_MONGO_URI='mongodb://mongo:27017/?replicaSet=rs0' \
      -e PINAKES_RECOVERY_PASSPHRASE='<your bundle passphrase>' \
-     pinakes:local restore < pinakes-recovery-YYYYMMDD-HHMMSS.json
+     ghcr.io/contraill/pinakes:latest restore < pinakes-recovery-YYYYMMDD-HHMMSS.json
    ```
 
-   `secrets.env` holds the MongoDB passwords of the new installation; restore runs as the app user, which may only read and write the `pinakes` database. The old installation's database password is not needed, because the bundle carries data, not database users.
+   The secrets directory holds the MongoDB passwords of the new installation; restore runs as the app user, which may only read and write the `pinakes` database. The old installation's database password is not needed, because the bundle carries data, not database users.
 
    The command prints what it restored. It installs the bundle's master key.
 

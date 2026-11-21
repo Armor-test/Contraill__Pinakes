@@ -6,7 +6,7 @@ Start with the logs: `sudo docker logs --tail 100 pinakes` (or `docker compose l
 
 | Log message | Cause and fix |
 |---|---|
-| `PINAKES_… is not a whole number`, `… must be an absolute http(s) URL`, `set both PINAKES_GOOGLE_CLIENT_ID and …` | A setting is malformed. The message names it. Fix it in `secrets.env` or the Compose environment and start again |
+| `PINAKES_… is not a whole number`, `… must be an absolute http(s) URL`, `set both PINAKES_GOOGLE_CLIENT_ID and …` | A setting is malformed. The message names it. Fix it in the app's environment (CasaOS app settings or the Compose file) or the secrets directory and start again |
 | `master key does not match the one this database was created with` | `master.key` was replaced or the data directory points elsewhere. Put the original key back; if it's lost, recover it from a recovery bundle ([BACKUP_AND_RECOVERY.md](BACKUP_AND_RECOVERY.md#losing-only-the-master-key)). Never delete the database to "fix" this |
 | `a restore was interrupted; run pinakes restore again with the same bundle` | A restore stopped partway. Re-run the same restore command with the same bundle; it starts over cleanly |
 | `server selection error` / `not a replica set member` | MongoDB isn't ready or isn't a replica set. Check `sudo docker logs pinakes-mongo`. The health check initiates the replica set on first boot; give it a minute |

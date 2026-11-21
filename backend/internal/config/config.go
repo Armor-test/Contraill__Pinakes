@@ -46,13 +46,21 @@ func FromEnv() (Config, error) {
 	if err != nil {
 		return Config{}, fmt.Errorf("PINAKES_TRUSTED_PROXIES: %w", err)
 	}
+	var fileErrs []error
+	secret := func(key string) string {
+		v, err := fromFile(key)
+		if err != nil {
+			fileErrs = append(fileErrs, err)
+		}
+		return v
+	}
 	c := Config{
 		TrustedProxies:   proxies,
 		Addr:             env("PINAKES_ADDR", ":8080"),
 		MongoURI:         env("PINAKES_MONGO_URI", "mongodb://localhost:27017/?directConnection=true"),
 		MongoDB:          env("PINAKES_MONGO_DB", "pinakes"),
 		MongoUsername:    os.Getenv("PINAKES_MONGO_USERNAME"),
-		MongoPassword:    os.Getenv("PINAKES_MONGO_PASSWORD"),
+		MongoPassword:    secret("PINAKES_MONGO_PASSWORD"),
 		WebDir:           os.Getenv("PINAKES_WEB_DIR"),
 		CookieSecure:     env("PINAKES_COOKIE_SECURE", "true") != "false",
 		ClientIPHeader:   os.Getenv("PINAKES_CLIENT_IP_HEADER"),
@@ -61,11 +69,32 @@ func FromEnv() (Config, error) {
 		AppURL:           strings.TrimSuffix(os.Getenv("PINAKES_APP_URL"), "/"),
 		OAuthRedirectURL: env("PINAKES_OAUTH_REDIRECT_URL", "http://localhost:8080/api/v1/drive/callback"),
 		ShareBaseURL:     strings.TrimSuffix(os.Getenv("PINAKES_SHARE_BASE_URL"), "/"),
-		GoogleID:         os.Getenv("PINAKES_GOOGLE_CLIENT_ID"),
-		GoogleSecret:     os.Getenv("PINAKES_GOOGLE_CLIENT_SECRET"),
+		GoogleID:         secret("PINAKES_GOOGLE_CLIENT_ID"),
+		GoogleSecret:     secret("PINAKES_GOOGLE_CLIENT_SECRET"),
 		DailyEgressBytes: envInt("PINAKES_DAILY_EGRESS_BYTES", 0),
 	}
-	return c, c.validate()
+	return c, errors.Join(append(fileErrs, c.validate())...)
+}
+
+// fromFile returns $KEY, or else the trimmed content of the file named by
+// $KEY_FILE (Docker-secrets style). A missing file means "not set", so an
+// optional secret such as the Google client can be added later.
+func fromFile(key string) (string, error) {
+	if v := os.Getenv(key); v != "" {
+		return v, nil
+	}
+	path := os.Getenv(key + "_FILE")
+	if path == "" {
+		return "", nil
+	}
+	b, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("%s_FILE: %w", key, err)
+	}
+	return strings.TrimSpace(string(b)), nil
 }
 
 // validate rejects settings that would otherwise fail later and quietly: a

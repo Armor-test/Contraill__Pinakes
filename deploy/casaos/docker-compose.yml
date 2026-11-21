@@ -1,55 +1,63 @@
-# CasaOS app definition, installed by `make deploy REMOTE=<host>` (builds
-# pinakes:local there; no registry needed). Change it through `make deploy`,
-# not CasaOS's settings dialog: CasaOS rewrites the file when it saves.
+# Pinakes for CasaOS. Self-contained: import this file in CasaOS (App Store →
+# Custom Install → Import) or install it with `make deploy REMOTE=<host>`.
+# Nothing has to be prepared on the host: the init service gives the data
+# directory to the app user and generates the database passwords on first start
+# (/DATA/AppData/pinakes/secrets, never replaced). CasaOS's Update pulls the
+# latest images. Settings are environment variables of the "pinakes" service.
 name: pinakes
 services:
+  init:
+    image: ghcr.io/contraill/pinakes:latest
+    container_name: pinakes-init
+    command: ["init"]
+    user: "0:0" # chown and private files need root; the app itself never runs as root
+    restart: "no"
+    read_only: true
+    cap_drop: [ALL]
+    cap_add: [CHOWN, FOWNER, DAC_OVERRIDE]
+    security_opt: ["no-new-privileges:true"]
+    volumes:
+      - /DATA/AppData/pinakes/data:/data
+      - /DATA/AppData/pinakes/secrets:/secrets
+
   mongo:
-    image: mongo:8.0
+    image: ghcr.io/contraill/pinakes-mongo:8.0
+    container_name: pinakes-mongo
+    restart: unless-stopped
     # MongoDB's recommended file-handle limit; WiredTiger aborts on EMFILE.
     ulimits:
       nofile: { soft: 64000, hard: 64000 }
-    container_name: pinakes-mongo
-    # WiredTiger's cache is capped at 0.25 GB (command); the rest is headroom.
+    # WiredTiger's cache is capped at 0.25 GB (image command); the rest is headroom.
     mem_limit: 1g
     # The entrypoint drops to the mongodb user itself; nothing may gain privileges after that.
     security_opt: ["no-new-privileges:true"]
     logging:
       driver: local
       options: { max-size: "10m", max-file: "3" }
-    # Entrypoint and health check live in /DATA/AppData/pinakes/mongo-scripts
-    # (deploy/casaos/mongo, installed by `make deploy`): CasaOS rewrites this file
-    # and would break inline shell that needs Compose's `$$` escaping.
-    entrypoint: ["bash", "/pinakes/entrypoint.sh"]
-    command: ["mongod", "--replSet", "rs0", "--bind_ip_all", "--keyFile", "/tmp/keyfile", "--wiredTigerCacheSizeGB", "0.25"]
     environment:
-      # Root "pinakes" is only for the health check and admin tasks.
+      # Root "pinakes" is only for the health check and admin tasks; the health
+      # check creates the app user "pinakes_app" (readWrite on pinakes only).
       MONGO_INITDB_ROOT_USERNAME: pinakes
-    env_file:
-      # Root-only: MONGO_INITDB_ROOT_PASSWORD and PINAKES_MONGO_PASSWORD.
-      # Short syntax only: CasaOS's compose loader rejects the long form
-      # (path/required) and then shows the services as separate legacy apps.
-      - /DATA/AppData/pinakes/mongo.env
-    restart: unless-stopped
+      MONGO_INITDB_ROOT_PASSWORD_FILE: /secrets/mongo_root_password
+      PINAKES_MONGO_PASSWORD_FILE: /secrets/mongo_app_password
     volumes:
-      - type: bind
-        source: /DATA/AppData/pinakes/mongo
-        target: /data/db
-      - type: bind
-        source: /DATA/AppData/pinakes/mongo-scripts
-        target: /pinakes
-        read_only: true
+      - /DATA/AppData/pinakes/mongo:/data/db
+      - /DATA/AppData/pinakes/secrets:/secrets:ro
     healthcheck:
-      test: ["CMD", "bash", "/pinakes/healthcheck.sh"]
+      test: ["CMD", "/pinakes/healthcheck.sh"]
       interval: 5s
       timeout: 10s
       retries: 30
       start_period: 5s
+    depends_on:
+      init:
+        condition: service_completed_successfully
 
   pinakes:
-    image: pinakes:local
+    image: ghcr.io/contraill/pinakes:latest
     container_name: pinakes
     restart: unless-stopped
-    # Hardening: nothing but /data (volume) and /tmp (memory) is writable, no
+    # Hardening: nothing but /data (bind) and /tmp (memory) is writable, no
     # Linux capabilities, no privilege gain. Logs rotate (Docker's default never does).
     # Bounded memory: chunks stream in 1 MiB segments; uploads buffer at most
     # 16 MiB each. GOMEMLIMIT keeps the Go heap well inside the limit.
@@ -63,9 +71,17 @@ services:
       options: { max-size: "10m", max-file: "3" }
     environment:
       PINAKES_MONGO_URI: mongodb://mongo:27017/?replicaSet=rs0
-      PINAKES_MONGO_USERNAME: pinakes_app # password: PINAKES_MONGO_PASSWORD in secrets.env
-      # Plain HTTP on LAN/Tailscale until TLS is set up (M4); browsers drop
-      # Secure cookies on http:// origins other than localhost.
+      PINAKES_MONGO_USERNAME: pinakes_app
+      PINAKES_MONGO_PASSWORD_FILE: /secrets/mongo_app_password
+      # Google OAuth client: set these two (CasaOS app settings), or put the
+      # values in /DATA/AppData/pinakes/secrets/google_client_id and
+      # google_client_secret (owned by 65532, mode 0400).
+      PINAKES_GOOGLE_CLIENT_ID: ""
+      PINAKES_GOOGLE_CLIENT_SECRET: ""
+      PINAKES_GOOGLE_CLIENT_ID_FILE: /secrets/google_client_id
+      PINAKES_GOOGLE_CLIENT_SECRET_FILE: /secrets/google_client_secret
+      # Plain HTTP on LAN/Tailscale; browsers drop Secure cookies on http://
+      # origins other than localhost. Set true behind HTTPS (Tailscale Serve).
       PINAKES_COOKIE_SECURE: "false"
       # Google accepts plain http:// redirects only on localhost, so Drives are
       # connected through `ssh -L 8080:localhost:8080 <host>`. With a domain later,
@@ -74,22 +90,15 @@ services:
       PINAKES_APP_URL: ""
       PINAKES_SHARE_BASE_URL: ""
       GOMEMLIMIT: 600MiB
-    env_file:
-      # Root-only (0600): PINAKES_MONGO_PASSWORD, PINAKES_GOOGLE_CLIENT_ID/SECRET.
-      # The MongoDB root password is not in it.
-      # Short syntax only: CasaOS's compose loader rejects the long form
-      # (path/required) and then shows the services as separate legacy apps.
-      - /DATA/AppData/pinakes/secrets.env
     volumes:
-      - type: bind
-        source: /DATA/AppData/pinakes/data
-        target: /data
+      - /DATA/AppData/pinakes/data:/data
+      - /DATA/AppData/pinakes/secrets:/secrets:ro
     ports:
       - target: 8080
         published: "8080"
         protocol: tcp
     labels:
-      icon: __ICON__
+      icon: data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA2NCA2NCI+CiAgPHJlY3Qgd2lkdGg9IjY0IiBoZWlnaHQ9IjY0IiByeD0iMTQiIGZpbGw9IiMxZjNhNjgiLz4KICA8ZyBmaWxsPSIjZjNlOWQyIj4KICAgIDxyZWN0IHg9IjE0IiB5PSIxNCIgd2lkdGg9IjM2IiBoZWlnaHQ9IjkiIHJ4PSIyIi8+CiAgICA8cmVjdCB4PSIxNCIgeT0iMjcuNSIgd2lkdGg9IjM2IiBoZWlnaHQ9IjkiIHJ4PSIyIi8+CiAgICA8cmVjdCB4PSIxNCIgeT0iNDEiIHdpZHRoPSIzNiIgaGVpZ2h0PSI5IiByeD0iMiIvPgogIDwvZz4KICA8ZyBmaWxsPSIjMWYzYTY4Ij4KICAgIDxyZWN0IHg9IjE4IiB5PSIxNy41IiB3aWR0aD0iMTQiIGhlaWdodD0iMiIvPgogICAgPHJlY3QgeD0iMTgiIHk9IjMxIiB3aWR0aD0iMjAiIGhlaWdodD0iMiIvPgogICAgPHJlY3QgeD0iMTgiIHk9IjQ0LjUiIHdpZHRoPSIxMCIgaGVpZ2h0PSIyIi8+CiAgPC9nPgo8L3N2Zz4K
     healthcheck:
       test: ["CMD", "/pinakes", "healthcheck"]
       interval: 10s
@@ -106,7 +115,7 @@ x-casaos:
   developer: Contraill
   category: Cloud
   port_map: "8080"
-  icon: __ICON__ # `make deploy` inlines web/public/icon.svg as a data: URI
+  icon: data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA2NCA2NCI+CiAgPHJlY3Qgd2lkdGg9IjY0IiBoZWlnaHQ9IjY0IiByeD0iMTQiIGZpbGw9IiMxZjNhNjgiLz4KICA8ZyBmaWxsPSIjZjNlOWQyIj4KICAgIDxyZWN0IHg9IjE0IiB5PSIxNCIgd2lkdGg9IjM2IiBoZWlnaHQ9IjkiIHJ4PSIyIi8+CiAgICA8cmVjdCB4PSIxNCIgeT0iMjcuNSIgd2lkdGg9IjM2IiBoZWlnaHQ9IjkiIHJ4PSIyIi8+CiAgICA8cmVjdCB4PSIxNCIgeT0iNDEiIHdpZHRoPSIzNiIgaGVpZ2h0PSI5IiByeD0iMiIvPgogIDwvZz4KICA8ZyBmaWxsPSIjMWYzYTY4Ij4KICAgIDxyZWN0IHg9IjE4IiB5PSIxNy41IiB3aWR0aD0iMTQiIGhlaWdodD0iMiIvPgogICAgPHJlY3QgeD0iMTgiIHk9IjMxIiB3aWR0aD0iMjAiIGhlaWdodD0iMiIvPgogICAgPHJlY3QgeD0iMTgiIHk9IjQ0LjUiIHdpZHRoPSIxMCIgaGVpZ2h0PSIyIi8+CiAgPC9nPgo8L3N2Zz4K
   scheme: http
   index: /
   title:
@@ -115,5 +124,5 @@ x-casaos:
     en_us: Encrypted storage pool over Google Drive accounts
     tr_tr: Google Drive hesapları üzerinde şifreli depolama havuzu
   description:
-    en_us: Self-hosted, multi-user storage that pools several Google Drive accounts into one encrypted store. Early development build.
-    tr_tr: Birden çok Google Drive hesabını tek şifreli depolama havuzunda birleştiren, çok kullanıcılı, kendi sunucunda çalışan depolama. Erken geliştirme sürümü.
+    en_us: Self-hosted, multi-user storage that pools several Google Drive accounts into one encrypted store.
+    tr_tr: Birden çok Google Drive hesabını tek şifreli depolama havuzunda birleştiren, çok kullanıcılı, kendi sunucunda çalışan depolama.

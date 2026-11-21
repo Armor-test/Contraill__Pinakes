@@ -1,6 +1,7 @@
 package config
 
 import (
+	"os"
 	"strings"
 	"testing"
 )
@@ -58,5 +59,23 @@ func TestFromEnvRejectsBadSettings(t *testing.T) {
 	}
 	if _, err := FromEnv(); err != nil {
 		t.Fatalf("defaults must be valid: %v", err)
+	}
+}
+
+func TestSecretsFromFiles(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(dir+"/mongo", []byte("from-file\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PINAKES_MONGO_PASSWORD_FILE", dir+"/mongo")
+	t.Setenv("PINAKES_GOOGLE_CLIENT_ID_FILE", dir+"/not-yet") // optional, absent
+	t.Setenv("PINAKES_GOOGLE_CLIENT_SECRET_FILE", dir+"/not-yet")
+	c, err := FromEnv()
+	if err != nil || c.MongoPassword != "from-file" || c.GoogleID != "" {
+		t.Fatalf("%+v %v", c, err)
+	}
+	t.Setenv("PINAKES_MONGO_PASSWORD", "from-env") // the variable wins
+	if c, _ := FromEnv(); c.MongoPassword != "from-env" {
+		t.Fatal(c.MongoPassword)
 	}
 }

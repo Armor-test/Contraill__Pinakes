@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -21,6 +22,7 @@ import (
 	"github.com/Contraill/Pinakes/backend/internal/drive"
 	"github.com/Contraill/Pinakes/backend/internal/keys"
 	"github.com/Contraill/Pinakes/backend/internal/recovery"
+	"github.com/Contraill/Pinakes/backend/internal/setup"
 	"github.com/Contraill/Pinakes/backend/internal/storage"
 	"github.com/Contraill/Pinakes/backend/internal/store"
 	"go.mongodb.org/mongo-driver/v2/bson"
@@ -32,6 +34,14 @@ var version = "dev"
 func main() {
 	if len(os.Args) > 1 && os.Args[1] == "version" {
 		fmt.Println(version)
+		return
+	}
+	if len(os.Args) > 1 && os.Args[1] == "init" {
+		// One-shot init container (root): data directory ownership and database passwords.
+		if err := setup.Prepare(cmp.Or(os.Getenv("PINAKES_DATA_DIR"), "/data"), cmp.Or(os.Getenv("PINAKES_SECRETS_DIR"), "/secrets")); err != nil {
+			fmt.Fprintln(os.Stderr, "init failed:", err)
+			os.Exit(1)
+		}
 		return
 	}
 	if len(os.Args) > 1 && os.Args[1] == "healthcheck" {

@@ -6,7 +6,7 @@ Go through this list before trusting Pinakes with data. Pinakes keeps files only
 
 - [ ] The host is updated, has a stable LAN or Tailscale address, and its clock is synchronized (OAuth and TLS depend on it).
 - [ ] Disk space for MongoDB: about 1 KB per stored chunk, plus the pre-upgrade dumps in `/DATA/AppData/pinakes/backups`.
-- [ ] `/DATA/AppData/pinakes/data` (master key) is mode 0700, owned by uid 65532. `secrets.env` is mode 0600, owned by root.
+- [ ] `/DATA/AppData/pinakes/data` (master key) is mode 0700, owned by uid 65532. Files in `/DATA/AppData/pinakes/secrets` are mode 0400 (`mongo_root_password` owned by uid 999, `mongo_app_password` by 65532).
 - [ ] Nothing is published to the internet unless you chose to: MongoDB has no published port, and no Tailscale Funnel or open router port points at 8080.
 
 ## Installation

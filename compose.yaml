@@ -6,7 +6,9 @@ services:
       nofile: { soft: 64000, hard: 64000 }
     # Auth on a single-member replica set needs a keyFile; members never change,
     # so a fresh one is generated at every start and never stored.
-    entrypoint: ["bash", "-c", "head -c 756 /dev/urandom | base64 > /tmp/keyfile && chmod 400 /tmp/keyfile && chown 999:999 /tmp/keyfile && exec docker-entrypoint.sh \"$$@\"", "--"]
+    # The old keyfile is removed first: after a restart it belongs to mongodb, and
+    # fs.protected_regular keeps even root from reopening it in the sticky /tmp.
+    entrypoint: ["bash", "-c", "rm -f /tmp/keyfile && head -c 756 /dev/urandom | base64 > /tmp/keyfile && chmod 400 /tmp/keyfile && chown 999:999 /tmp/keyfile && exec docker-entrypoint.sh \"$$@\"", "--"]
     command: ["mongod", "--replSet", "rs0", "--bind_ip_all", "--keyFile", "/tmp/keyfile", "--wiredTigerCacheSizeGB", "0.25"]
     environment:
       MONGO_INITDB_ROOT_USERNAME: pinakes

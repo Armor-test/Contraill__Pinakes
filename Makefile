@@ -49,20 +49,22 @@ build-arm64:   ## Cross-compile the backend and build the SPA locally
 # $(REMOTE), after saving the running image and a database dump (pre-upgrade.sh).
 ship: need-remote build-arm64
 	rsync -az --delete --relative build/pinakes build/data web/dist deploy compose.yaml $(REMOTE):$(REMOTE_DIR)/
-	ssh $(REMOTE) 'sudo sh $(REMOTE_DIR)/deploy/casaos/pre-upgrade.sh'
+	ssh $(REMOTE) 'sudo SKIP_DUMP=$(SKIP_DUMP) sh $(REMOTE_DIR)/deploy/casaos/pre-upgrade.sh'
 	ssh $(REMOTE) 'cd $(REMOTE_DIR) && docker build -q -t pinakes:local -f deploy/Dockerfile.prebuilt . >/dev/null'
 
 SECRETS ?= $(HOME)/.config/pinakes/google-oauth.env
-CASAOS_SECRETS = /DATA/AppData/pinakes/secrets.env
+SKIP_DUMP ?=
+APPDATA = /DATA/AppData/pinakes
 # The CasaOS icon is inlined, so it shows whatever address the dashboard is opened from.
 ICON_URI = data:image/svg+xml;base64,$(shell base64 -w0 web/public/icon.svg)
 deploy: ship   ## Install/update the CasaOS app on $(REMOTE) (port 8080)
-	@{ [ -f "$(SECRETS)" ] && cat "$(SECRETS)"; true; } | ssh $(REMOTE) 'sudo sh $(REMOTE_DIR)/deploy/casaos/secrets.sh $(CASAOS_SECRETS)'
+	@{ [ -f "$(SECRETS)" ] && cat "$(SECRETS)"; true; } | ssh $(REMOTE) 'sudo sh $(REMOTE_DIR)/deploy/casaos/secrets.sh $(APPDATA)'
 	ssh $(REMOTE) 'sed "s|__ICON__|$(ICON_URI)|g" $(REMOTE_DIR)/deploy/casaos/docker-compose.yml | \
-	  sudo install -D -m 0644 /dev/stdin /var/lib/casaos/apps/pinakes/docker-compose.yml && \
-	  sudo mkdir -p /DATA/AppData/pinakes/mongo /DATA/AppData/pinakes/data && \
-	  sudo chown 65532:65532 /DATA/AppData/pinakes/data && sudo chmod 700 /DATA/AppData/pinakes/data && \
-	  sudo sh $(REMOTE_DIR)/deploy/casaos/enable-mongo-auth.sh $(CASAOS_SECRETS) && \
+	  sudo install -D -m 0600 /dev/stdin /var/lib/casaos/apps/pinakes/docker-compose.yml && \
+	  sudo install -d -m 0755 $(APPDATA)/mongo-scripts && \
+	  sudo install -m 0644 $(REMOTE_DIR)/deploy/casaos/mongo/entrypoint.sh $(REMOTE_DIR)/deploy/casaos/mongo/healthcheck.sh $(APPDATA)/mongo-scripts/ && \
+	  sudo mkdir -p $(APPDATA)/mongo $(APPDATA)/data && \
+	  sudo chown 65532:65532 $(APPDATA)/data && sudo chmod 700 $(APPDATA)/data && \
 	  sudo docker compose -p pinakes -f /var/lib/casaos/apps/pinakes/docker-compose.yml up -d --wait'
 
 # Puts the image from before the last deploy back. The database is left as it

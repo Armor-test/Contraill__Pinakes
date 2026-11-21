@@ -16,10 +16,16 @@ This cross-compiles for arm64 and ships the files. It then saves the running ima
 |---|---|
 | `/DATA/AppData/pinakes/data` | `master.key` (owned by uid 65532, mode 0700 directory) |
 | `/DATA/AppData/pinakes/mongo` | MongoDB data |
-| `/DATA/AppData/pinakes/secrets.env` | root-only (0600): MongoDB passwords (generated on first deploy) and the Google OAuth client, if `~/.config/pinakes/google-oauth.env` exists on the development machine |
+| `/DATA/AppData/pinakes/mongo.env` | root-only (0600), read by the database container only: MongoDB root and app passwords, generated on first deploy |
+| `/DATA/AppData/pinakes/secrets.env` | root-only (0600), read by the app: its own database password and the Google OAuth client (from `~/.config/pinakes/google-oauth.env` on the development machine, if present) |
+| `/DATA/AppData/pinakes/mongo-scripts` | MongoDB entrypoint and health check (from `deploy/casaos/mongo`) |
 | `/DATA/AppData/pinakes/backups` | root-only: pre-upgrade database dumps (last 3) |
 
-CasaOS shows one app, *Pinakes*, with Start, Stop and Restart. The icon is embedded in the app definition, so it doesn't depend on the host's address.
+CasaOS shows one app, *Pinakes*, with Start, Stop and Restart. The icon is embedded in the app definition, so it doesn't depend on the host's address. CasaOS's own *Update* reports the app as up to date (the image is built locally); update with `make deploy`.
+
+**Don't change Pinakes through CasaOS's app settings dialog.** Saving there rewrites `/var/lib/casaos/apps/pinakes/docker-compose.yml`: it copies environment values, secrets included, into the file and re-serializes the definition. Change settings in the repository (or `secrets.env`) and run `make deploy`, which also restores the file's `0600` mode.
+
+On Raspberry Pi OS and Debian for the Pi, the kernel's memory cgroup is off by default, so Docker ignores the memory limits ("Limitation discarded"); `GOMEMLIMIT` still bounds the app's heap. To enforce the limits, add `cgroup_enable=memory cgroup_memory=1` to the kernel command line and reboot.
 
 ## Docker Compose (any machine with Docker)
 
@@ -43,7 +49,7 @@ Pinakes must run as **one** app instance per database. Chunk reservations are cl
 
 ## Upgrades
 
-`make deploy` on an existing installation runs `deploy/casaos/pre-upgrade.sh` first:
+`make deploy` on an existing installation runs `deploy/casaos/pre-upgrade.sh` first (`make deploy SKIP_DUMP=1` keeps step 1 only, for an installation that holds no data yet):
 
 1. The running image is tagged `pinakes:previous`.
 2. The `pinakes` database is dumped with `mongodump` inside the MongoDB container, using that container's own credentials. The dump goes to `/DATA/AppData/pinakes/backups/pre-upgrade-<UTC time>.archive.gz`, and the last three are kept.

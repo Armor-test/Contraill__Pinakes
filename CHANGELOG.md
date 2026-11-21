@@ -2,6 +2,18 @@
 
 Pinakes follows [semantic versioning](https://semver.org). Until 1.0.0, minor releases may change behaviour; each entry lists the **database migrations** it applies, because rolling back across a migration needs the pre-upgrade database dump ([docs/DEPLOYMENT.md](docs/DEPLOYMENT.md#rollback)).
 
+## 0.9.1 — 2026-11-21
+
+Fixes found while deploying to a Raspberry Pi (CasaOS on Debian 13).
+
+**Migrations:** none.
+
+- **MongoDB failed to start after any restart** (host reboot, CasaOS Stop/Start): the keyfile from the previous start belongs to `mongodb`, and with Debian's `fs.protected_regular=2` not even root may reopen it in `/tmp`. The entrypoint now removes it first. This is what left earlier Pi installations broken.
+- **CasaOS rewrites the app definition** when its settings dialog saves, dropping Compose's `$$` escaping (the health check then ran with an empty user and password) and writing environment values into the file. The MongoDB entrypoint and health check now live in script files (`/DATA/AppData/pinakes/mongo-scripts`), the definition is installed `0600`, and MongoDB is pinned to 8.0.
+- **Secrets split:** the MongoDB root password moved to a root-only `mongo.env` read only by the database container; the app's `secrets.env` holds just its own database password and the Google client. Existing installs are migrated by `make deploy`.
+- `make deploy SKIP_DUMP=1` skips the pre-upgrade database dump (the previous image is still kept for `make rollback`).
+- Removed the one-time pre-authentication migration script (`enable-mongo-auth.sh`); no such installation remains.
+
 ## 0.9.0 — 2026-11-20
 
 Production-readiness release. Upgrading keeps all users, files, Drive accounts, tokens, settings and the master key.

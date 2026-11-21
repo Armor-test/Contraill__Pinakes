@@ -5,6 +5,7 @@
 #      keeping the last 3 dumps. The dump runs inside the MongoDB container
 #      with its own credentials, so no password appears on this host's
 #      command line. A first install (nothing running yet) is skipped.
+# SKIP_DUMP=1 keeps step 1 only (e.g. an installation that holds no data yet).
 # Usage: pre-upgrade.sh
 set -eu
 dir=/DATA/AppData/pinakes/backups
@@ -14,6 +15,10 @@ if ! docker inspect pinakes-mongo >/dev/null 2>&1 || [ "$(docker inspect -f '{{.
 fi
 if docker image inspect pinakes:local >/dev/null 2>&1; then
   docker tag pinakes:local pinakes:previous
+fi
+if [ "${SKIP_DUMP:-}" = 1 ]; then
+  echo "pre-upgrade: database dump skipped (SKIP_DUMP=1)"
+  exit 0
 fi
 umask 077
 mkdir -p "$dir"

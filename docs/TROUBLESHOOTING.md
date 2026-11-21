@@ -10,6 +10,7 @@ Start with the logs: `sudo docker logs --tail 100 pinakes` (or `docker compose l
 | `master key does not match the one this database was created with` | `master.key` was replaced or the data directory points elsewhere. Put the original key back; if it's lost, recover it from a recovery bundle ([BACKUP_AND_RECOVERY.md](BACKUP_AND_RECOVERY.md#losing-only-the-master-key)). Never delete the database to "fix" this |
 | `a restore was interrupted; run pinakes restore again with the same bundle` | A restore stopped partway. Re-run the same restore command with the same bundle; it starts over cleanly |
 | `server selection error` / `not a replica set member` | MongoDB isn't ready or isn't a replica set. Check `sudo docker logs pinakes-mongo`. The health check initiates the replica set on first boot; give it a minute |
+| `pinakes-mongo` keeps restarting with `/tmp/keyfile: Permission denied` | An installation from before 0.9.1: the entrypoint couldn't replace the previous start's keyfile (Debian's `fs.protected_regular`). Run `make deploy` with 0.9.1 or later |
 | MongoDB exits with `Too many open files` | The `nofile` ulimit (64000) was removed from the Compose file; put it back |
 
 ## Connecting or reconnecting a Drive

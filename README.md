@@ -51,7 +51,7 @@ make deploy         REMOTE=<ssh-host>  # cross-compile arm64, ship, install/upda
 make e2e-remote     REMOTE=<ssh-host>  # throwaway stack on the host (port 8081), Playwright locally
 ```
 
-`make deploy` installs Pinakes as a CasaOS app under `/var/lib/casaos/apps/pinakes`, with data in `/DATA/AppData/pinakes`. Secrets live in a root-only `/DATA/AppData/pinakes/secrets.env`: MongoDB passwords for the root and app users are generated on the first deploy, and `~/.config/pinakes/google-oauth.env` (if present) is merged in. Installs made before MongoDB authentication are migrated on the next deploy (the user is created, then auth is switched on).
+`make deploy` installs Pinakes as a CasaOS app under `/var/lib/casaos/apps/pinakes`, with data in `/DATA/AppData/pinakes`. Secrets live in two root-only files: `mongo.env` (MongoDB root and app passwords, generated on the first deploy, read only by the database container) and `secrets.env` (the app's database password plus `~/.config/pinakes/google-oauth.env`, if present). Upgrades, rollback and CasaOS caveats are in [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
 
 For backend-only work you can also run `cd backend && go run ./cmd/pinakes` with `cd web && npm run dev`; Vite proxies `/api` to `:8080`.
 

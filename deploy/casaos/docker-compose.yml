@@ -1,5 +1,6 @@
-# CasaOS app definition. Install with `make casaos` on the CasaOS host
-# (builds pinakes:local there; no registry needed).
+# CasaOS app definition, installed by `make deploy REMOTE=<host>` (builds
+# pinakes:local there; no registry needed). Change it through `make deploy`,
+# not CasaOS's settings dialog: CasaOS rewrites the file when it saves.
 name: pinakes
 services:
   mongo:
@@ -15,33 +16,30 @@ services:
     logging:
       driver: local
       options: { max-size: "10m", max-file: "3" }
-    # Auth on a single-member replica set needs a keyFile; members never change,
-    # so a fresh one is generated at every start and never stored.
-    entrypoint: ["bash", "-c", "head -c 756 /dev/urandom | base64 > /tmp/keyfile && chmod 400 /tmp/keyfile && chown 999:999 /tmp/keyfile && exec docker-entrypoint.sh \"$$@\"", "--"]
+    # Entrypoint and health check live in /DATA/AppData/pinakes/mongo-scripts
+    # (deploy/casaos/mongo, installed by `make deploy`): CasaOS rewrites this file
+    # and would break inline shell that needs Compose's `$$` escaping.
+    entrypoint: ["bash", "/pinakes/entrypoint.sh"]
     command: ["mongod", "--replSet", "rs0", "--bind_ip_all", "--keyFile", "/tmp/keyfile", "--wiredTigerCacheSizeGB", "0.25"]
     environment:
-      # Root "pinakes" (MONGO_INITDB_ROOT_PASSWORD) is only for the health check and
-      # admin tasks; the health check creates the app user "pinakes_app"
-      # (PINAKES_MONGO_PASSWORD, readWrite on the pinakes database only).
+      # Root "pinakes" is only for the health check and admin tasks.
       MONGO_INITDB_ROOT_USERNAME: pinakes
     env_file:
+      # Root-only: MONGO_INITDB_ROOT_PASSWORD and PINAKES_MONGO_PASSWORD.
       # Short syntax only: CasaOS's compose loader rejects the long form
       # (path/required) and then shows the services as separate legacy apps.
-      - /DATA/AppData/pinakes/secrets.env
+      - /DATA/AppData/pinakes/mongo.env
     restart: unless-stopped
     volumes:
       - type: bind
         source: /DATA/AppData/pinakes/mongo
         target: /data/db
+      - type: bind
+        source: /DATA/AppData/pinakes/mongo-scripts
+        target: /pinakes
+        read_only: true
     healthcheck:
-      test:
-        - CMD-SHELL
-        - >-
-          mongosh --quiet -u "$$MONGO_INITDB_ROOT_USERNAME" -p "$$MONGO_INITDB_ROOT_PASSWORD" --authenticationDatabase admin
-          --eval "if (!db.hello().isWritablePrimary) { try { rs.initiate({_id: 'rs0', members: [{_id: 0, host: 'mongo:27017'}]}) } catch (e) {} quit(1) }
-          const a = db.getSiblingDB('admin');
-          if (!a.getUser('pinakes_app')) a.createUser({user: 'pinakes_app', pwd: process.env.PINAKES_MONGO_PASSWORD,
-          roles: [{role: 'readWrite', db: 'pinakes'}]})"
+      test: ["CMD", "bash", "/pinakes/healthcheck.sh"]
       interval: 5s
       timeout: 10s
       retries: 30
@@ -77,7 +75,8 @@ services:
       PINAKES_SHARE_BASE_URL: ""
       GOMEMLIMIT: 600MiB
     env_file:
-      # Root-only (0600): PINAKES_MONGO_PASSWORD, PINAKES_GOOGLE_CLIENT_ID/SECRET
+      # Root-only (0600): PINAKES_MONGO_PASSWORD, PINAKES_GOOGLE_CLIENT_ID/SECRET.
+      # The MongoDB root password is not in it.
       # Short syntax only: CasaOS's compose loader rejects the long form
       # (path/required) and then shows the services as separate legacy apps.
       - /DATA/AppData/pinakes/secrets.env

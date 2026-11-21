@@ -41,7 +41,7 @@ Argon2id, session cookies, CSRF, login rate limit, per-user ownership, atomic qu
 - [x] Snapshot-consistent export (snapshot read concern), bundle v2 with per-collection SHA-256 and counts, migration list; vault and settings included — defect #5 → D-020
 - [x] `restore --dry-run`; compatibility check (unknown migration → refuse); interrupted restore marked, app refuses to start, same bundle retries from scratch, other bundles refused
 - [x] `pinakes backup` (stdout, passphrase from env) for cron; docs/BACKUP_AND_RECOVERY.md with scheduled backups and clean-install procedure
-- [ ] Clean-install DR drill on the Pi (Phase B)
+- [x] Clean-install DR drill on the Pi (throwaway stack, Phase B)
 
 ### §8 Crash recovery and reservations
 - [x] Leaked chunk reservations released at startup (reservations live only for one chunk PUT; single instance) — defect #1 → D-019
@@ -94,6 +94,12 @@ Argon2id, session cookies, CSRF, login rate limit, per-user ownership, atomic qu
 - [x] Version 0.9.0 (VERSION file, embedded at build, `pinakes version`, Owner metrics); third-party licence review (THIRD_PARTY_NOTICES.md, OFL texts shipped)
 - [x] Project licence: Apache-2.0 (LICENSE, NOTICE)
 
-## Phase B — Raspberry Pi deployment (not started)
+## Phase B — Raspberry Pi deployment (done 2026-11-21)
+- [x] Inspected the broken install read-only: database empty (0 users, drives, files, vault). Root cause: MongoDB couldn't restart (`fs.protected_regular=2` blocked rewriting the previous keyfile); CasaOS had also rewritten the definition (`$$` lost → empty health-check credentials, `mongo:9.0`, secrets written into a 0644 file)
+- [x] Fixes (0.9.1): keyfile removed before recreation; MongoDB entrypoint/health check as mounted scripts; definition 0600; MongoDB pinned to 8.0; root password only in `mongo.env`; `SKIP_DUMP`
+- [x] Fresh install per the user's instruction (no backup; leaked passwords rotated; old key and empty database removed); first-run state left for the real Owner (Phase C)
+- [x] Verified on the Pi: health, version, CSP, read-only root, no capabilities, no-new-privileges, log rotation, app without the root password; CasaOS sees one app with the inline icon; CasaOS Stop/Start/Restart and a reboot-like restart keep the master key and data; CasaOS Update leaves the app untouched
+- [x] Full Playwright suite against a throwaway stack on the Pi (6/6); clean-install DR drill on a throwaway stack (backup → wipe → dry run → restore → old password → file listed); `make rollback`
+- [ ] Not exercised: the pre-upgrade database dump (skipped as instructed); memory limits (the Pi kernel's memory cgroup is off — documented); visual check of the icon in the CasaOS UI (needs a CasaOS login)
 ## Phase C — Owner account and Google configuration (not started)
 - ⚠ The Drive scope is `drive.file`: an OAuth client only sees files its own Cloud project created. Accounts connected through the current project keep needing that project. Switching the Pi to a new project owned by pinakes.auth makes their existing chunks unreadable unless the data is moved off first (drain) or those accounts keep the old client. Decide before switching; the reconciliation report shows such chunks as missing.

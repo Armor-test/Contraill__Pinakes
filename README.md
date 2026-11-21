@@ -51,7 +51,7 @@ make deploy         REMOTE=<ssh-host>  # cross-compile arm64, ship, install/upda
 make e2e-remote     REMOTE=<ssh-host>  # throwaway stack on the host (port 8081), Playwright locally
 ```
 
-`make deploy` installs Pinakes as a CasaOS app under `/var/lib/casaos/apps/pinakes`, with data in `/DATA/AppData/pinakes`. The CasaOS definition is self-contained: passwords are generated on first start into `/DATA/AppData/pinakes/secrets`, and once the `ghcr.io/contraill/*` images (published by CI) are public, CasaOS can install it from the file alone and update it with its Update button. Upgrades, rollback and CasaOS details are in [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
+`make deploy` installs Pinakes as a CasaOS app under `/var/lib/casaos/apps/pinakes`, with data in `/DATA/AppData/pinakes`. The CasaOS definition is self-contained: passwords are generated on first start into `/DATA/AppData/pinakes/secrets`, and CasaOS installs it from the file alone and updates it with its Update button (images `ghcr.io/contraill/pinakes` and `pinakes-mongo`, published by CI for arm64 and amd64). Upgrades, rollback and CasaOS details are in [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
 
 For backend-only work you can also run `cd backend && go run ./cmd/pinakes` with `cd web && npm run dev`; Vite proxies `/api` to `:8080`.
 

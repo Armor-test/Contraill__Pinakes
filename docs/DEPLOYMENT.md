@@ -11,18 +11,12 @@ Every push to `main` that passes the tests publishes multi-arch images (arm64 an
 - `ghcr.io/contraill/pinakes:latest`, also tagged with the version and `sha-<commit>`,
 - `ghcr.io/contraill/pinakes-mongo:8.0`.
 
-**With public images**, install and update from CasaOS itself:
+The images are public, so CasaOS installs and updates Pinakes by itself:
 
-1. Open App Store → Custom Install → Import, and paste the file.
-2. To update later, use CasaOS's **Update** button: it pulls the latest images and recreates the containers on the same data.
+1. Install: in CasaOS open App Store → Custom Install → Import, and paste `deploy/casaos/docker-compose.yml`.
+2. Update: use CasaOS's **Update** button, or run `docker compose -p pinakes -f /var/lib/casaos/apps/pinakes/docker-compose.yml pull` on the host followed by `up -d`. Both recreate the containers on the same data.
 
-**While the images are private** (the repository's current state), CasaOS can't pull them. Install and update from a development machine with Go, Node and SSH access instead:
-
-```sh
-make deploy REMOTE=<ssh-host>
-```
-
-This cross-compiles for arm64 and builds both images on the host under the same `ghcr.io/...` names, so nothing changes when the images become public. Before that it saves the running image and a database dump (see [Upgrades](#upgrades)). It then installs the app definition (mode 0600) and starts it on port 8080 without pulling. It also writes the Google OAuth client from `~/.config/pinakes/google-oauth.env` into the secrets directory, if that file exists.
+To try changes that aren't released yet, run `make deploy REMOTE=<ssh-host>` from a development machine with Go, Node and SSH access. It cross-compiles for arm64 and builds both images on the host under the same `ghcr.io/...` names, after saving the running image and a database dump (see [Upgrades](#upgrades)). It then installs the app definition (mode 0600) and starts it on port 8080 without pulling. It also writes the Google OAuth client from `~/.config/pinakes/google-oauth.env` into the secrets directory, if that file exists. A locally built image has no registry digest, so CasaOS's Update can't compare it with the registry; pull once (as above) to return to the published images.
 
 | Path on the host | Contents |
 |---|---|
